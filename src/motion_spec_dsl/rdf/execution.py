@@ -99,7 +99,10 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         em.config_resource = config
     if simulation:
         # The simulator is software with a name, and it answers for every agent the scene declares.
-        em.graph.add((node, SDO.name, Literal(context.platform.name)))
+        simulator = context.namespace[context.platform.name.lower()]
+        em.graph.add((simulator, RDF.type, SOSA.Platform))
+        em.graph.add((simulator, SDO.name, Literal(context.platform.name)))
+        em.graph.add((node, SSN.deployedOnPlatform, simulator))
         for modelled_agent in context.scene.modelled_agns:
             em.graph.add((node, SSN.deployedSystem, URIRef(modelled_agent.agn.uri)))
         return
