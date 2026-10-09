@@ -25,12 +25,13 @@ textx check src/motion_spec_dsl/models/01_pick_and_place/pick_and_place.robmot
 
 ## Generate
 
-Emit a model as JSON-LD: the model graph, its application manifest and a provenance document.
+Emit a model as one RDF document whose named graphs are the application manifest, the model and
+the DSL's provenance.
 
 ```bash
 textx generate src/motion_spec_dsl/models/01_pick_and_place/pick_and_place.robmot \
   --target jsonld -o out
 ```
 
-This writes `out/pick_and_place.ld.json`, `out/pick_and_place-app.ld.json` and
-`out/provenance/dsl.ld.json`.
+This writes `out/pick_and_place.ld.json`. `format` picks the serialization: `json-ld` (the
+default, `.ld.json`) or `nquads` (`.nq`), e.g. `--format nquads`.

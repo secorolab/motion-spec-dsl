@@ -22,7 +22,7 @@ MODELS = Path(__file__).parents[1] / "src" / "motion_spec_dsl" / "models"
 )
 def test_an_example_generates_a_conforming_graph(robmot: Path, tmp_path: Path) -> None:
     authored = motion_spec_metamodel().model_from_file(str(robmot))
-    dataset, _provenance = generate(authored, tmp_path)
+    dataset = generate(authored, tmp_path)
     # The shapes span documents: a frame or an event is typed by the scene or FSM graph.
     for imported in authored.imports:
         for document in imported._tx_loaded_models:
