@@ -124,7 +124,7 @@ DampingParam: name="damping" ":" value=ConstExpr ;
 MonitorTarget: UntilMonitorRef | WhenMonitorRef | ConstraintRef ;
 UntilMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "until" ;
 WhenMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "when" ;
-ControllerRef: handler=[ConstraintHandler|IRI_TRUNK] "." controller=[ControllerEntry|IRI_TRUNK] ;
+ControllerRef: controller=[ControllerEntry|FQN] ;
 SolverRef: solver=[SolverEntry|FQN] ;
 
 SolverEntry: SerialChainSolver | MobilePlatformSolver | CommandForwardingSolver ;

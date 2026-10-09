@@ -287,14 +287,12 @@ class ControllerEntry(NamedNamespaceObject):
 class ControllerRef:
     """A controller named through the handler that declares it."""
 
-    def __init__(self, parent, handler, controller) -> None:
+    def __init__(self, parent, controller) -> None:
         self.parent = parent
-        self.handler = handler
         self.controller = controller
-        self.name = controller.name
 
     def __str__(self) -> str:
-        return f"{self.handler.name}.{self.controller.name}"
+        return self.controller.name
 
 
 class ControllerAlias(ControllerEntry):

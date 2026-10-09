@@ -258,28 +258,10 @@ LANGUAGE_CLASSES = [
 ]
 
 
-class HandlerControllerScopeProvider:
-    """Resolve a controller ref against the controllers of the handler it names."""
-
-    def __call__(self, obj: ControllerRef, attr, obj_ref):
-        del attr
-        if not isinstance(obj.handler, ConstraintHandler):
-            return None
-        for controller in obj.handler.controllers:
-            if controller.name == obj_ref.obj_name:
-                return controller.ref.controller if isinstance(controller, ControllerAlias) else controller
-        return None
-
-
 def motion_spec_metamodel():
     """The textX metamodel for the motion-spec DSL, with its scope providers and validation."""
     metamodel = metamodel_from_file(GRAMMAR_PATH, autokwd=True, classes=LANGUAGE_CLASSES)
-    metamodel.register_scope_providers(
-        {
-            "*.*": SceneRefProvider(),
-            "ControllerRef.controller": HandlerControllerScopeProvider(),
-        }
-    )
+    metamodel.register_scope_providers({"*.*": SceneRefProvider()})
     # Fill imported scene instance trees before anything walks scene objects.
     metamodel.register_model_processor(build_instance_trees)
     metamodel.register_model_processor(validate_model)
