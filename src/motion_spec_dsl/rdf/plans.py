@@ -8,8 +8,9 @@ The carrier each plan holds is `classes.views.constraint_carrier`'s, which valid
 
 from __future__ import annotations
 
-from rdf_utils.models.geom_rel import PoseModel
-from rdf_utils.models.vocab import URI_GEOM_PRED_OF_POSE, URI_QUDT_QK_LENGTH
+from dataclasses import dataclass
+
+from rdf_utils.models.vocab import URI_QUDT_QK_LENGTH
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
 from rdflib.term import URIRef
@@ -40,18 +41,12 @@ from motion_spec_dsl.classes.views import (
     existing_world_pose,
     owning_motion,
 )
-from motion_spec_dsl.rdf.common import (
-    AlignmentPlan,
-    DistancePlan,
-    GeometricDistancePlan,
-)
 from motion_spec_dsl.rdf.emission import (
     Emission,
     declared_uri,
-    model_local_path,
     owned_uri,
 )
-from motion_spec_dsl.rdf.geometry import frame_origin, record_coord_selection
+from motion_spec_dsl.rdf.geometry import frame_origin
 from motion_spec_dsl.rdf_parser.vocab import (
     GEOM_COORD,
     GEOM_ENT,
@@ -61,6 +56,51 @@ from motion_spec_dsl.rdf_parser.vocab import (
     QUDT_QKIND,
     QUDT_SCHEMA,
 )
+
+
+@dataclass(frozen=True)
+class DistancePlan:
+    """A distance relation's pose endpoints, carrier, and the origin Points it is between."""
+
+    start: WorldQuantity
+    end: WorldQuantity
+    target: WorldQuantity
+    relation_a: str
+    relation_b: str
+
+
+@dataclass(frozen=True)
+class AlignmentPlan:
+    """An angle's directions (a plane by its normal), carrier pose, and the operands it is between."""
+
+    moving: ContextQuantity
+    reference: ContextQuantity
+    target: WorldQuantity
+    relation_a: str
+    relation_b: str
+
+
+@dataclass(frozen=True)
+class GeometricDistancePlan:
+    """A Table II expression's operator, operands and carrier.
+
+    A point operator carries a `direction`; a line-line one a `pose` difference of its two
+    origin poses `diff_in1`/`diff_in2`.
+    """
+
+    op_type: str
+    in1: str
+    in2: str
+    direction: str | None
+    pose: str | None
+    diff_in1: str | None
+    diff_in2: str | None
+    # The point's origin Point (ops 1-3), or the two lines (ops 4-5).
+    relation_a: str
+    relation_b: str
+    # The point's reference frame (ops 1-3), or the shared direction frame (ops 4-5).
+    gradient_frame: str
+    target: WorldQuantity
 
 
 def derived_scalar_spec(em: Emission, quantity: ContextQuantity) -> ConstraintSpecification:
@@ -109,28 +149,6 @@ def distance_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Di
     plan = DistancePlan(start, end, target, relation_a, relation_b)
     em.plans[spec] = plan
     return plan
-
-
-def emit_distance_operand_selection(em: Emission, distance_node: URIRef, plan: DistancePlan) -> None:
-    """Record, as PROV, which pose coordinate each distance endpoint names.
-
-    Its two origin Points cannot tell a live pose from its own snapshot over the same frame.
-    """
-    policy = owned_uri(em, "coord-policy/distance-operand", None)
-    for role, operand in (("start", plan.start), ("end", plan.end)):
-        chosen = URIRef(operand.uri)
-        relation = em.graph.value(chosen, URI_GEOM_PRED_OF_POSE)
-        if relation is None:
-            continue
-        record_coord_selection(
-            em,
-            URIRef(f"{distance_node}-{role}-selection"),
-            relation,
-            PoseModel(relation, em.graph).coordinate_ids,
-            chosen,
-            policy,
-            "distance operand: the coordinate the constraint names",
-        )
 
 
 def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> AlignmentPlan:
@@ -230,18 +248,3 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     )
     em.plans[spec] = plan
     return plan
-
-
-def distance_relation(
-    em: Emission, cache: dict, kind: str, a_uri: str, b_uri: str, relation_type: URIRef
-) -> URIRef:
-    """The relation two entities stand in, minted once per pair and shared by every motion measuring it."""
-    key = (str(a_uri), str(b_uri))
-    if key not in cache:
-        name = "-".join([kind, model_local_path(em, a_uri), model_local_path(em, b_uri)])
-        node = owned_uri(em, name, None)
-        em.graph.add((node, RDF.type, relation_type))
-        em.graph.add((node, GEOM_REL["between-entities"], URIRef(a_uri)))
-        em.graph.add((node, GEOM_REL["between-entities"], URIRef(b_uri)))
-        cache[key] = node
-    return cache[key]

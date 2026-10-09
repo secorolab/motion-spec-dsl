@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
@@ -34,12 +35,7 @@ from motion_spec_dsl.classes.views import (
     leaf_gradient,
     owning_motion,
 )
-from motion_spec_dsl.rdf.common import (
-    AXIS_VECTORS,
-    ExpressionPlan,
-    GeometricDistancePlan,
-    gradient_scalar_id,
-)
+from motion_spec_dsl.rdf.common import AXIS_VECTORS, gradient_scalar_id
 from motion_spec_dsl.rdf.emission import (
     Emission,
     add_quantity,
@@ -51,7 +47,11 @@ from motion_spec_dsl.rdf.emission import (
 )
 from motion_spec_dsl.rdf.geometry import emit_direction_coordinate, view_node
 from motion_spec_dsl.rdf.model import SCALAR_UNIT
-from motion_spec_dsl.rdf.plans import derived_scalar_quantity, derived_scalar_spec
+from motion_spec_dsl.rdf.plans import (
+    GeometricDistancePlan,
+    derived_scalar_quantity,
+    derived_scalar_spec,
+)
 from motion_spec_dsl.rdf_parser.vocab import (
     ALGO_EXT,
     GEOM_COORD,
@@ -86,6 +86,17 @@ _OP_TYPES = {
     "subtract": ALGO_EXT.Subtraction,
     "divide": ALGO_EXT.Division,
 }
+
+
+@dataclass(frozen=True)
+class ExpressionPlan:
+    """A controlled expression's unit gradient and angular companion, the norm both were divided by,
+    and the frame they are stated in."""
+
+    gradient: URIRef
+    moment: URIRef | None
+    norm: URIRef
+    frame: URIRef
 
 
 def emit_op_tree(

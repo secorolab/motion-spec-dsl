@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from rdf_utils.models.geom_rel import PoseModel
+from rdf_utils.models.vocab import URI_GEOM_PRED_OF_POSE
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
@@ -43,15 +45,19 @@ from motion_spec_dsl.rdf.emission import (
     declared_uri,
     emit_quantity_kind,
     emit_view,
+    model_local_path,
     owned_uri,
 )
-from motion_spec_dsl.rdf.geometry import emit_direction_coordinate, view_node
+from motion_spec_dsl.rdf.geometry import (
+    emit_direction_coordinate,
+    record_coord_selection,
+    view_node,
+)
 from motion_spec_dsl.rdf.model import WORLD_SPECS
 from motion_spec_dsl.rdf.plans import (
+    DistancePlan,
     angle_plan,
     distance_plan,
-    distance_relation,
-    emit_distance_operand_selection,
     geometric_distance_plan,
     resolve_constraint_quantity,
 )
@@ -142,6 +148,43 @@ def emit_scalar_views(
             add_quantity(em, owned_uri(em, scalar_id(qty, subspace, axis), motion), scalar_type(qty, subspace, axis))
     if rotation:
         add_quantity(em, owned_uri(em, f"rotation-{motion.name}", motion), QuantityType.Angle)
+
+
+def emit_distance_operand_selection(em: Emission, distance_node: URIRef, plan: DistancePlan) -> None:
+    """Record, as PROV, which pose coordinate each distance endpoint names.
+
+    Its two origin Points cannot tell a live pose from its own snapshot over the same frame.
+    """
+    policy = owned_uri(em, "coord-policy/distance-operand", None)
+    for role, operand in (("start", plan.start), ("end", plan.end)):
+        chosen = URIRef(operand.uri)
+        relation = em.graph.value(chosen, URI_GEOM_PRED_OF_POSE)
+        if relation is None:
+            continue
+        record_coord_selection(
+            em,
+            URIRef(f"{distance_node}-{role}-selection"),
+            relation,
+            PoseModel(relation, em.graph).coordinate_ids,
+            chosen,
+            policy,
+            "distance operand: the coordinate the constraint names",
+        )
+
+
+def distance_relation(
+    em: Emission, cache: dict, kind: str, a_uri: str, b_uri: str, relation_type: URIRef
+) -> URIRef:
+    """The relation two entities stand in, minted once per pair and shared by every motion measuring it."""
+    key = (str(a_uri), str(b_uri))
+    if key not in cache:
+        name = "-".join([kind, model_local_path(em, a_uri), model_local_path(em, b_uri)])
+        node = owned_uri(em, name, None)
+        em.graph.add((node, RDF.type, relation_type))
+        em.graph.add((node, GEOM_REL["between-entities"], URIRef(a_uri)))
+        em.graph.add((node, GEOM_REL["between-entities"], URIRef(b_uri)))
+        cache[key] = node
+    return cache[key]
 
 
 def emit_map_operations(

@@ -44,10 +44,10 @@ from motion_spec_dsl.classes.controller_semantics import (
     controller_command_record,
     controller_solver,
 )
-from motion_spec_dsl.classes.motion_spec import GuardedMotion
+from motion_spec_dsl.classes.motion_spec import ConstraintSection, GuardedMotion
 from motion_spec_dsl.classes.units import DSL_UNITS
 from motion_spec_dsl.classes.views import constraint_kind
-from motion_spec_dsl.rdf.common import alignment_id, constraint_scalar_id, evaluator_id
+from motion_spec_dsl.rdf.common import alignment_id, constraint_scalar_id
 from motion_spec_dsl.rdf.constraints import (
     duration_node,
     section_expression,
@@ -91,6 +91,16 @@ from motion_spec_dsl.rdf_parser.vocab import (
 
 # Subspaces whose pose equality the pose-difference machinery evaluates, not a scalar error.
 _POSE_COMMAND_SUBSPACES = {"pose", "position", "orientation", "distance", "rotation"}
+
+
+def evaluator_id(spec: ConstraintSpecification) -> str:
+    """The id of a constraint's monitor evaluator, qualified by motion and section."""
+    section = spec.parent
+    while section is not None and not isinstance(section, ConstraintSection):
+        section = section.parent
+    if section is None:
+        return f"eval-{spec.name}"
+    return f"eval-{section.parent.name}-{section.kind}-{spec.name}"
 
 
 def error_scalar(em: Emission, spec: ConstraintSpecification, world_qtys: dict) -> tuple[Any, str | None, Any]:

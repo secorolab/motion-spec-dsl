@@ -1,13 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 SECORO AG (secoro.uni-bremen.de)
 # Author: Vamsi Kalagaturu
-"""Node ids and plan records shared by the motion-spec RDF emitters."""
+"""Node ids shared by the motion-spec RDF emitters."""
 
 from __future__ import annotations
-
-from dataclasses import dataclass
-
-from rdflib.term import URIRef
 
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
@@ -30,7 +26,6 @@ from motion_spec_dsl.classes.controller_semantics import (
     alignment_is_pointwise,
     constraint_view_subspace,
 )
-from motion_spec_dsl.classes.motion_spec import ConstraintSection
 
 AXIS_VECTORS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
@@ -116,69 +111,3 @@ def gradient_scalar_id(quantity: WorldQuantity, constraint: ConstraintSpecificat
     if form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
         return f"{scalar_id(quantity, constraint_view_subspace(constraint), None)}-gradient"
     return None
-
-
-def evaluator_id(spec: ConstraintSpecification) -> str:
-    """The id of a constraint's monitor evaluator, qualified by motion and section."""
-    section = spec.parent
-    while section is not None and not isinstance(section, ConstraintSection):
-        section = section.parent
-    if section is None:
-        return f"eval-{spec.name}"
-    return f"eval-{section.parent.name}-{section.kind}-{spec.name}"
-
-
-@dataclass(frozen=True)
-class DistancePlan:
-    """A distance relation's pose endpoints, carrier, and the origin Points it is between."""
-
-    start: WorldQuantity
-    end: WorldQuantity
-    target: WorldQuantity
-    relation_a: str
-    relation_b: str
-
-
-@dataclass(frozen=True)
-class AlignmentPlan:
-    """An angle's directions (a plane by its normal), carrier pose, and the operands it is between."""
-
-    moving: ContextQuantity
-    reference: ContextQuantity
-    target: WorldQuantity
-    relation_a: str
-    relation_b: str
-
-
-@dataclass(frozen=True)
-class GeometricDistancePlan:
-    """A Table II expression's operator, operands and carrier.
-
-    A point operator carries a `direction`; a line-line one a `pose` difference of its two
-    origin poses `diff_in1`/`diff_in2`.
-    """
-
-    op_type: str
-    in1: str
-    in2: str
-    direction: str | None
-    pose: str | None
-    diff_in1: str | None
-    diff_in2: str | None
-    # The point's origin Point (ops 1-3), or the two lines (ops 4-5).
-    relation_a: str
-    relation_b: str
-    # The point's reference frame (ops 1-3), or the shared direction frame (ops 4-5).
-    gradient_frame: str
-    target: WorldQuantity
-
-
-@dataclass(frozen=True)
-class ExpressionPlan:
-    """A controlled expression's unit gradient and angular companion, the norm both were divided by,
-    and the frame they are stated in."""
-
-    gradient: URIRef
-    moment: URIRef | None
-    norm: URIRef
-    frame: URIRef
