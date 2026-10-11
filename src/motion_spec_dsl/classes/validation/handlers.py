@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import collections
+
 from textx import get_children_of_type, get_location
 from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
+    INVERSE_KINEMATICS_ALGORITHMS,
     KINEMATICS_ALGORITHMS,
     ConstraintHandler,
     ControllerAlias,
@@ -273,10 +276,132 @@ def validate_kinematics_solvers(model: Model) -> None:
             if isinstance(solver, SerialChainSolver) and solver.algorithm in KINEMATICS_ALGORITHMS:
                 raise TextXSemanticError(
                     f"controller '{controller.name}' routes through '{solver.name}' "
-                    f"({solver.algorithm}) -- it only reads the chain; a driven arm needs 'achd' "
-                    "or 'rne'",
+                    f"({solver.algorithm}) -- it only reads the chain; a driven arm needs 'achd', "
+                    "'rne', 'ipk' or 'ivk'",
                     **get_location(controller),
                 )
+
+
+def validate_inverse_kinematics_solvers(model: Model) -> None:
+    """An inverse-kinematics solver commands joint positions or velocities, never torques.
+
+    `ipk` solves for the reference pose of a `.position` and an `.orientation` equality on one
+    world pose, and an impedance controller through it on either acts on the joints. `ivk` takes
+    velocity commands from pid and feed-forward controllers.
+    """
+    for handler in get_children_of_type(ConstraintHandler, model):
+        solvers = [item.ref.solver if isinstance(item, SolverAlias) else item for item in handler.solvers]
+        inverse = [
+            solver
+            for solver in solvers
+            if isinstance(solver, SerialChainSolver) and solver.algorithm in INVERSE_KINEMATICS_ALGORITHMS
+        ]
+        for item in handler.controllers:
+            ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
+            per_joint = isinstance(ctrl.params.stiffness, dict) or isinstance(ctrl.params.damping, dict)
+            if per_joint and not controller_command_record(ctrl).is_joint_impedance_command:
+                raise TextXSemanticError(
+                    f"controller '{ctrl.name}' states gains per joint -- only an impedance "
+                    "through 'ipk' acts on joints",
+                    **get_location(item),
+                )
+        if not inverse:
+            continue
+        for solver in inverse:
+            unused = [("limits", solver.limits)]
+            if solver.algorithm == "IVK":
+                unused.append(("gravity", solver.gravity_value))
+            for label, value in unused:
+                if value is not None:
+                    raise TextXSemanticError(
+                        f"serial-chain solver '{solver.name}' ({solver.algorithm}) takes no "
+                        f"{label} -- it commands joint motion, not torque",
+                        **get_location(solver),
+                    )
+        # What IPK solves for: a world pose's position and orientation held equal to one pose's.
+        parts = collections.defaultdict(dict)
+        for spec in flatten_constraint_items(handler.motion.while_.constraints):
+            spec = spec.constraint if isinstance(spec, ConstraintAlias) else spec
+            quantity = resolved_constraint_quantity(spec) if isinstance(spec, ConstraintSpecification) else None
+            if (
+                quantity is not None
+                and quantity.type == WorldQuantityType.Pose
+                and spec.view.subspace in ("position", "orientation")
+                and spec.view.axis is None
+                and isinstance(spec.expr, EqualityConstraint)
+                and spec.expr.reference.quantity is not None
+                and spec.expr.reference.selector is not None
+                and spec.expr.reference.selector.subspace == spec.view.subspace
+                and spec.expr.reference.selector.axis is None
+            ):
+                parts[(quantity, spec.expr.reference.quantity)][spec.view.subspace] = spec
+        pose_targets = [
+            frozenset(pair.values()) for pair in parts.values() if set(pair) == {"position", "orientation"}
+        ]
+        target_of = {spec: target for target in pose_targets for spec in target}
+        driven = set()
+        for item in handler.controllers:
+            ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
+            solver = controller_solver(handler, ctrl)
+            if solver not in inverse:
+                continue
+            location = get_location(item)
+            command = controller_command_record(ctrl)
+            if solver.algorithm == "IVK" and (
+                ctrl.type == ControllerType.Impedance
+                or ctrl.command_type in (QuantityType.Force, QuantityType.Torque)
+                or command.is_force_command
+                or command.is_moment_command
+                or command.is_posture_torque_command
+            ):
+                raise TextXSemanticError(
+                    f"controller '{ctrl.name}' routes a force, torque or impedance through "
+                    f"'{solver.name}' (IVK) -- it takes velocities from pid, feed-forward or "
+                    "admittance",
+                    **location,
+                )
+            if solver.algorithm == "IPK":
+                if not command.is_joint_impedance_command:
+                    raise TextXSemanticError(
+                        f"controller '{ctrl.name}' routes through '{solver.name}' (IPK) -- it takes "
+                        "an impedance controller or none",
+                        **location,
+                    )
+                if solver in driven:
+                    raise TextXSemanticError(
+                        f"handler '{handler.name}' routes two impedance controllers through "
+                        f"'{solver.name}' -- one joint impedance per chain",
+                        **location,
+                    )
+                driven.add(solver)
+                spec = ctrl.params.constraint.constraint
+                if spec not in target_of:
+                    raise TextXSemanticError(
+                        f"impedance controller '{ctrl.name}' through '{solver.name}' drives "
+                        f"'{spec.name}' -- the target is a pose's '.position' and '.orientation' "
+                        "held equal to one pose's",
+                        **location,
+                    )
+                if ctrl.params.stiffness is None or ctrl.params.damping is None:
+                    raise TextXSemanticError(
+                        f"impedance controller '{ctrl.name}' through '{solver.name}' needs both "
+                        "stiffness and damping",
+                        **location,
+                    )
+        positions = [solver for solver in inverse if solver.algorithm == "IPK"]
+        controlled = {
+            (item.ref.controller if isinstance(item, ControllerAlias) else item).params.constraint.constraint
+            for item in handler.controllers
+        }
+        uncontrolled = [target for target in pose_targets if not target & controlled]
+        undriven = len(positions) - len(driven)
+        if positions and len(uncontrolled) != undriven:
+            raise TextXSemanticError(
+                f"handler '{handler.name}' runs {undriven} 'ipk' solver(s) without a controller "
+                f"and holds {len(uncontrolled)} uncontrolled pose target(s) -- one pose's "
+                "'.position' and '.orientation' held equal to one pose's per solver",
+                **get_location(handler),
+            )
 
 
 def validate_mobile_platform_solver_quantity(model: Model) -> None:

@@ -487,18 +487,13 @@ def emit_pose_value_quantity(
             em, node, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
         )
     position_node, orientation_node = emit_pose_parts(em, node, quantity, pose_relation, orientation)
-    for part, ref, subspace, part_node in (
-        ("position", position.ref, MAP_EXT.position, position_node),
-        ("orientation", orientation.ref if orientation.relative is None else None, MAP_EXT.orientation, orientation_node),
+    # A part stated by reference takes its value from the referenced part, as a scalar does.
+    for part, ref, part_node in (
+        ("position", position.ref, position_node),
+        ("orientation", orientation.ref if orientation.relative is None else None, orientation_node),
     ):
-        if ref is None:
-            continue
-        view = URIRef(f"{part_node}-ref-view")
-        emit_view(em, view)
-        em.graph.add((view, RDF.type, MAP_EXT.PoseCoordinateView))
-        em.graph.add((view, MAP.superobject, node))
-        em.graph.add((view, MAP.subobject, emit_context_ref_node(em, ref, quantity, part)))
-        em.graph.add((view, MAP.subspace, subspace))
+        if ref is not None:
+            em.graph.add((part_node, CSTR["reference-value"], emit_context_ref_node(em, ref, quantity, part)))
     if position.ref is None:
         emit_coordinate_components(
             em,

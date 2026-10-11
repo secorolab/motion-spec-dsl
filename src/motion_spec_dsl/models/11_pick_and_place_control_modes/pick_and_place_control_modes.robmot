@@ -1,0 +1,598 @@
+import "pick_and_place_control_modes.fsm"
+import "../01_pick_and_place/pick_and_place.scenex"
+ns app = "https://secorolab.github.io/models/pick-and-place-control-modes/"
+ns fsm = "https://secorolab.github.io/models/pick-and-place-control-modes/fsm/"
+
+exec-context (ns=app) pick-and-place-control-modes-exec {
+    runs-scene: <pick_and_place_scene_mjc>
+    platform:   simulation { name: "MuJoCo" }
+    config:     "robot.toml"
+    timestep:   1.0 ms
+}
+
+context (ns=app) shared {
+    world {
+        pose pose-ee-base {
+            of:         <gripper.g_base.g_pinch>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        velocity-twist twist-ee-base {
+            of:         <gripper.g_base.g_pinch>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        pose pose-cube-base {
+            of:         <pick_and_place_graph.cube.cube_origin>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        joint-position gripper-pos {
+            joint: <gripper.g_left_driver_joint>
+        },
+        wrench ext-force {
+            ref-point:  <ft_tree.wrist_ft_body.wrist_ft_site>,
+            as-seen-by: <kinova.base_link.base_link_origin>,
+            ft-sensor:  <wrist_ft>,
+            re-tare-on: { <fsm.E_RUN_STARTED> }
+        }
+    },
+    spec {
+        length satisfied-band      = 0.01 m,
+        angle satisfied-band-rot   = 0.01 rad,
+        linear-velocity satisfied-band-vel = 0.01 m/s,
+        linear-velocity max-speed  = 0.10 m/s,
+        angular-velocity max-turn  = 0.5 rad/s,
+        angle grasp-rot-x          = pi rad,
+        angle grasp-rot-y          = 0.0 rad,
+        angle grasp-rot-z          = pi / 2 rad,
+        angle gripper-closed       = 0.8 rad,
+        angle gripper-open         = 0.0 rad,
+        length lost-dist           = 0.12 m,
+        length grasp-z             = 0.015 m,
+        // A few centimetres above the grasp and place heights: the descents through the impedance stay short.
+        length pre-grasp-z         = 0.075 m,
+        length place-x             = 0.40 m,
+        length place-y             = 0.24 m,
+        length place-z             = 0.03 m,
+        length travel-z            = 0.30 m,
+        pose home-pose             = [config.poses.home] for <shared.world.pose-ee-base>,
+        pose grasp-ori-pose {
+            of:         <gripper.g_base.g_pinch>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        } = {
+            position: (0.0, 0.0, 0.0) m,
+            orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.grasp-rot-x>, <shared.spec.grasp-rot-y>, <shared.spec.grasp-rot-z>) }
+        },
+        pose place-above-pose = {
+            position: (<shared.spec.place-x>, <shared.spec.place-y>, <shared.spec.pre-grasp-z>) m,
+            orientation: <shared.spec.grasp-ori-pose>.orientation
+        },
+        pose place-pose = {
+            position: (<shared.spec.place-x>, <shared.spec.place-y>, <shared.spec.place-z>) m,
+            orientation: <shared.spec.grasp-ori-pose>.orientation
+        },
+        pose retreat-pose = {
+            position: (<shared.spec.place-x>, <shared.spec.place-y>, <shared.spec.travel-z>) m,
+            orientation: <shared.spec.grasp-ori-pose>.orientation
+        },
+        // Gen3 large-actuator peak torque.
+        torque arm-torque-limit    = 39.0 Nm,
+        force push                 = 6.0 N,
+        direction push-dir { as-seen-by: <kinova.base_link.base_link_origin> } = (1, 0, 0),
+        duration push-time         = 0.5 s
+    }
+}
+
+tolerances {
+    linear-velocity:  0.01 m/s,
+    position:         0.01 m,
+    orientation:      0.01 rad
+}
+
+guarded-motion (ns=app) home {
+    description: "Hold the TCP at the home pose the deployment states while the gripper opens"
+
+    context {
+        <shared.spec>
+    }
+
+    when {}
+
+    while {
+        hold-position:    keeping <shared.world.pose-ee-base>.position    equal to <shared.spec.home-pose>.position    within <shared.spec.satisfied-band>,
+        hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <shared.spec.home-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until all {
+        gripper-ready: <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+}
+
+guarded-motion (ns=app) pick-above {
+    description: "Move the TCP along a path to the pre-grasp pose above the cube"
+
+    context {
+        spec {
+            linear-velocity min-approach-speed = 0.005 m/s,
+            velocity-profile approach-profile = profile {
+                max-velocity: 0.08 m/s,
+                max-acceleration: 0.05 m/s^2,
+                shape: trapezoidal
+            },
+            pose start-pose     = snapshot of <shared.world.pose-ee-base> on event <fsm.E_PICK_ABOVE_ENTERED>,
+            length start-cube-x = snapshot of <shared.world.pose-cube-base>.position.x on event <fsm.E_PICK_ABOVE_ENTERED>,
+            length start-cube-y = snapshot of <shared.world.pose-cube-base>.position.y on event <fsm.E_PICK_ABOVE_ENTERED>,
+            pose goal-pose = {
+                position: (<spec.start-cube-x>, <spec.start-cube-y>, <shared.spec.pre-grasp-z>) m,
+                orientation: <shared.spec.grasp-ori-pose>.orientation
+            },
+            path approach-path = lerp {
+                start: <spec.start-pose>,
+                goal:  <spec.goal-pose>
+            }
+        }
+    }
+
+    when {}
+
+    while {
+        follow-tan:   moving <shared.world.pose-ee-base> along <spec.approach-path> with <spec.approach-profile>,
+        follow-lat:   keeping <shared.world.pose-ee-base>.position    on <spec.approach-path> within <shared.spec.satisfied-band>,
+        follow-ori:   keeping <shared.world.pose-ee-base>.orientation on <spec.approach-path> within <shared.spec.satisfied-band-rot>,
+        advance:      progress of <shared.world.pose-ee-base> along <spec.approach-path> more than <spec.min-approach-speed>,
+        open-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until all {
+        aligned-above: <shared.world.pose-ee-base>.position equal to <spec.goal-pose>.position within <shared.spec.satisfied-band>
+    }
+}
+
+guarded-motion (ns=app) pick {
+    description: "Descend onto the cube through a joint impedance toward the grasp pose"
+
+    context {
+        spec {
+            length grasp-x = snapshot of <shared.world.pose-cube-base>.position.x on event <fsm.E_PICK_ENTERED>,
+            length grasp-y = snapshot of <shared.world.pose-cube-base>.position.y on event <fsm.E_PICK_ENTERED>,
+            length grasp-reach = 0.015 m,
+            pose grasp-pose = {
+                position: (<spec.grasp-x>, <spec.grasp-y>, <shared.spec.grasp-z>) m,
+                orientation: <shared.spec.grasp-ori-pose>.orientation
+            }
+        }
+    }
+
+    when {}
+
+    while {
+        reach-pos:    keeping <shared.world.pose-ee-base>.position    equal to <spec.grasp-pose>.position    within <shared.spec.satisfied-band>,
+        reach-ori:    keeping <shared.world.pose-ee-base>.orientation equal to <spec.grasp-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        open-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until all {
+        near-cube: distance between <shared.world.pose-ee-base> and <shared.world.pose-cube-base> less than <spec.grasp-reach>
+    }
+}
+
+guarded-motion (ns=app) grasp-hold {
+    description: "Hold the TCP where it stands by inverse kinematics while the gripper closes"
+
+    context {
+        spec {
+            pose hold-pose        = snapshot of <shared.world.pose-ee-base> on event <fsm.E_GRASP_ENTERED>,
+            // Pads stopped on the cube: past free swing, short of closing on air.
+            angle grasp-threshold = 0.15 rad,
+            angle grip-on-cube-hi = 0.70 rad
+        }
+    }
+
+    when {}
+
+    while {
+        hold-position:    keeping <shared.world.pose-ee-base>.position    equal to <spec.hold-pose>.position    within <shared.spec.satisfied-band>,
+        hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <spec.hold-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        close-gripper:    keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-closed> within <shared.spec.satisfied-band-rot>
+    }
+
+    until all {
+        grasped: <shared.world.gripper-pos> between <spec.grasp-threshold> and <spec.grip-on-cube-hi>
+    }
+}
+
+guarded-motion (ns=app) lift {
+    description: "Raise the cube while the TCP yields horizontally to the force it meets"
+
+    context {
+        spec {
+            length lifted-z = 0.28 m,
+            admittance yield-x = {
+                force: <shared.world.ext-force>.force.x,
+                mass: 2.0,
+                damping: 30.0,
+                stiffness: 0.0,
+                max-velocity: 0.10 m/s,
+                deadband: 1.0 N
+            },
+            admittance yield-y = {
+                force: <shared.world.ext-force>.force.y,
+                mass: 2.0,
+                damping: 30.0,
+                stiffness: 0.0,
+                max-velocity: 0.10 m/s,
+                deadband: 1.0 N
+            }
+        }
+    }
+
+    when {}
+
+    while {
+        yield-x:       keeping <shared.world.twist-ee-base>.linvel.x equal to <spec.yield-x> within <shared.spec.satisfied-band-vel>,
+        yield-y:       keeping <shared.world.twist-ee-base>.linvel.y equal to <spec.yield-y> within <shared.spec.satisfied-band-vel>,
+        lift-z:        keeping <shared.world.pose-ee-base>.position.z equal to <shared.spec.travel-z> within <shared.spec.satisfied-band>,
+        follow-ori:    keeping <shared.world.pose-ee-base>.orientation equal to <shared.spec.grasp-ori-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        close-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-closed> within <shared.spec.satisfied-band-rot>
+    }
+
+    until any {
+        lifted:     <shared.world.pose-ee-base>.position.z greater than <spec.lifted-z>,
+        grasp-lost: distance between <shared.world.pose-ee-base> and <shared.world.pose-cube-base> greater than <shared.spec.lost-dist>
+    }
+}
+
+guarded-motion (ns=app) place-above {
+    description: "Carry the cube to the pre-place pose above the place location"
+
+    context {
+        <shared.spec>
+    }
+
+    when {}
+
+    while {
+        reach-x:       keeping <shared.world.pose-ee-base>.position.x  equal to <shared.spec.place-above-pose>.position.x within <shared.spec.satisfied-band>,
+        reach-y:       keeping <shared.world.pose-ee-base>.position.y  equal to <shared.spec.place-above-pose>.position.y within <shared.spec.satisfied-band>,
+        reach-z:       keeping <shared.world.pose-ee-base>.position.z  equal to <shared.spec.place-above-pose>.position.z within <shared.spec.satisfied-band>,
+        align-ori:     keeping <shared.world.pose-ee-base>.orientation equal to <shared.spec.place-above-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        close-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-closed> within <shared.spec.satisfied-band-rot>
+    }
+
+    until any {
+        at-pre-place: <shared.world.pose-ee-base>.position equal to <shared.spec.place-above-pose>.position within <shared.spec.satisfied-band>,
+        grasp-lost:   distance between <shared.world.pose-ee-base> and <shared.world.pose-cube-base> greater than <shared.spec.lost-dist>
+    }
+}
+
+guarded-motion (ns=app) place {
+    description: "Set the cube down through a joint impedance toward the place pose"
+
+    context {
+        <shared.spec>
+    }
+
+    when {}
+
+    while {
+        reach-pos:     keeping <shared.world.pose-ee-base>.position    equal to <shared.spec.place-pose>.position    within <shared.spec.satisfied-band>,
+        reach-ori:     keeping <shared.world.pose-ee-base>.orientation equal to <shared.spec.place-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        close-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-closed> within <shared.spec.satisfied-band-rot>
+    }
+
+    until any {
+        at-place:   <shared.world.pose-ee-base>.position.z equal to <shared.spec.place-z> within <shared.spec.satisfied-band>,
+        grasp-lost: distance between <shared.world.pose-ee-base> and <shared.world.pose-cube-base> greater than <shared.spec.lost-dist>
+    }
+}
+
+guarded-motion (ns=app) open-grasp-hold {
+    description: "Hold the TCP where it stands by inverse kinematics while the gripper opens"
+
+    context {
+        spec {
+            pose hold-pose = snapshot of <shared.world.pose-ee-base> on event <fsm.E_OPEN_ENTERED>
+        }
+    }
+
+    when {}
+
+    while {
+        hold-position:    keeping <shared.world.pose-ee-base>.position    equal to <spec.hold-pose>.position    within <shared.spec.satisfied-band>,
+        hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <spec.hold-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until all {
+        released: <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+}
+
+guarded-motion (ns=app) retreat {
+    description: "Move the TCP straight up away from the placed cube"
+
+    context {
+        <shared.spec>
+    }
+
+    when {}
+
+    while {
+        reach-x:      keeping <shared.world.pose-ee-base>.position.x  equal to <shared.spec.retreat-pose>.position.x within <shared.spec.satisfied-band>,
+        reach-y:      keeping <shared.world.pose-ee-base>.position.y  equal to <shared.spec.retreat-pose>.position.y within <shared.spec.satisfied-band>,
+        reach-z:      keeping <shared.world.pose-ee-base>.position.z  equal to <shared.spec.retreat-pose>.position.z within <shared.spec.satisfied-band>,
+        align-ori:    keeping <shared.world.pose-ee-base>.orientation equal to <shared.spec.retreat-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        open-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until all {
+        at-retreat: <shared.world.pose-ee-base>.position equal to <shared.spec.retreat-pose>.position within <shared.spec.satisfied-band>
+    }
+}
+
+guarded-motion (ns=app) recover {
+    description: "Fallback recovery: capture the current pose on entry and hold it"
+
+    context {
+        spec {
+            pose hold-pose = snapshot of <shared.world.pose-ee-base> on event <fsm.E_RECOVER_ENTERED>
+        }
+    }
+
+    when {}
+
+    while {
+        hold-position:    keeping <shared.world.pose-ee-base>.position    equal to <spec.hold-pose>.position    within <shared.spec.satisfied-band>,
+        hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <spec.hold-pose>.orientation within <shared.spec.satisfied-band-rot>
+    }
+
+    until {}
+}
+
+constraint-handler (ns=app) handler-home {
+    handles: <home>
+    runs-in: <fsm.S_HOME>
+    monitors {
+        mon-home-done: monitor <home.until> {
+            satisfied { trigger: event <fsm.E_PICK_ABOVE_READY> }
+        }
+    }
+
+    controllers {
+        pid ctrl-home-hold-position    { constraint: <home.hold-position>,    output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-home-hold-orientation { constraint: <home.hold-orientation>, output-saturation: saturation { max: <shared.spec.max-turn> },  Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        feed-forward ctrl-home-open-gripper { constraint: <home.open-gripper> } via <gripper-solver>
+    }
+
+    solvers {
+        arm-ivk: serial-chain {
+            agent:     <agents.arm1>,
+            algorithm: ivk
+        },
+        gripper-solver: command-forwarding {
+            agent: <agents.gripper1>
+        }
+    }
+}
+
+constraint-handler (ns=app) handler-pick-above {
+    handles: <pick-above>
+    runs-in: <fsm.S_PICK_ABOVE>
+    monitors {
+        mon-pick-above-done: monitor <pick-above.until> {
+            satisfied { trigger: event <fsm.E_PICK_READY> }
+        },
+        mon-pick-above-advancing: monitor <pick-above.advance> {
+            satisfied { flag: pick-above-advancing }
+        }
+    }
+
+    controllers {
+        pid ctrl-pick-above-follow-tan { constraint: <pick-above.follow-tan>, output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 0.5, Ki: 10, Kd: 0, decay: 0 },
+        pid ctrl-pick-above-follow-lat { constraint: <pick-above.follow-lat>, output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-pick-above-follow-ori { constraint: <pick-above.follow-ori>, output-saturation: saturation { max: <shared.spec.max-turn> },  Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        feed-forward ctrl-pick-above-open-gripper { constraint: <pick-above.open-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-home.arm-ivk>,
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-pick {
+    handles: <pick>
+    runs-in: <fsm.S_PICK>
+    monitors {
+        mon-pick-done: monitor <pick.until> {
+            satisfied { trigger: event <fsm.E_GRASP_READY> }
+        }
+    }
+
+    controllers {
+        impedance ctrl-pick-reach {
+            constraint: <pick.reach-pos>,
+            output-saturation: saturation { max: <shared.spec.arm-torque-limit> },
+            stiffness: { <kinova.joint_1>: 200.0, <kinova.joint_2>: 200.0, <kinova.joint_3>: 200.0, <kinova.joint_4>: 200.0,
+                         <kinova.joint_5>: 100.0, <kinova.joint_6>: 60.0, <kinova.joint_7>: 20.0 },
+            damping:   { <kinova.joint_1>: 60.0, <kinova.joint_2>: 60.0, <kinova.joint_3>: 60.0, <kinova.joint_4>: 30.0,
+                         <kinova.joint_5>: 15.0, <kinova.joint_6>: 10.0, <kinova.joint_7>: 4.0 }
+        },
+        feed-forward ctrl-pick-open-gripper { constraint: <pick.open-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        arm-ipk: serial-chain {
+            agent:     <agents.arm1>,
+            algorithm: ipk,
+            gravity:   (0.0, 0.0, -9.81) m/s^2
+        },
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-grasp-hold {
+    handles: <grasp-hold>
+    runs-in: <fsm.S_GRASP>
+    monitors {
+        mon-grasp-done: monitor <grasp-hold.until> {
+            satisfied for 0.2 s { trigger: event <fsm.E_LIFT_READY> }
+        }
+    }
+
+    controllers {
+        feed-forward ctrl-grasp-hold-close-gripper { constraint: <grasp-hold.close-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-pick.arm-ipk>,
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-lift {
+    handles: <lift>
+    runs-in: <fsm.S_LIFT>
+    monitors {
+        mon-lift-done: monitor <lift.lifted> {
+            satisfied { trigger: event <fsm.E_PLACE_ABOVE_READY> }
+        },
+        mon-lift-grasp-lost: monitor <lift.grasp-lost> {
+            satisfied { trigger: event <fsm.E_GRASP_LOST_LIFT> }
+        }
+    }
+
+    controllers {
+        feed-forward ctrl-lift-yield-x { constraint: <lift.yield-x> } via <handler-home.arm-ivk>,
+        feed-forward ctrl-lift-yield-y { constraint: <lift.yield-y> } via <handler-home.arm-ivk>,
+        pid ctrl-lift-lift-z     { constraint: <lift.lift-z>,     output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-lift-follow-ori { constraint: <lift.follow-ori>, output-saturation: saturation { max: <shared.spec.max-turn> },  Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        feed-forward ctrl-lift-close-gripper { constraint: <lift.close-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-home.arm-ivk>,
+        <handler-home.gripper-solver>
+    }
+
+    perturbations {
+        push: on <gripper.g_base> apply force <shared.spec.push> along <shared.spec.push-dir> for <shared.spec.push-time>
+    }
+}
+
+constraint-handler (ns=app) handler-place-above {
+    handles: <place-above>
+    runs-in: <fsm.S_PLACE_ABOVE>
+    monitors {
+        mon-place-above-done: monitor <place-above.at-pre-place> {
+            satisfied for 0.3 s { trigger: event <fsm.E_PLACE_READY> }
+        },
+        mon-place-above-grasp-lost: monitor <place-above.grasp-lost> {
+            satisfied { trigger: event <fsm.E_GRASP_LOST_PLACE_ABOVE> }
+        }
+    }
+
+    controllers {
+        pid ctrl-place-above-reach-x   { constraint: <place-above.reach-x>,   output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-place-above-reach-y   { constraint: <place-above.reach-y>,   output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-place-above-reach-z   { constraint: <place-above.reach-z>,   output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-place-above-align-ori { constraint: <place-above.align-ori>, output-saturation: saturation { max: <shared.spec.max-turn> },  Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        feed-forward ctrl-place-above-close-gripper { constraint: <place-above.close-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-home.arm-ivk>,
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-place {
+    handles: <place>
+    runs-in: <fsm.S_PLACE>
+    monitors {
+        mon-place-done: monitor <place.at-place> {
+            satisfied for 0.3 s { trigger: event <fsm.E_OPEN_READY> }
+        },
+        mon-place-grasp-lost: monitor <place.grasp-lost> {
+            satisfied { trigger: event <fsm.E_GRASP_LOST_PLACE> }
+        }
+    }
+
+    controllers {
+        impedance ctrl-place-reach {
+            constraint: <place.reach-pos>,
+            output-saturation: saturation { max: <shared.spec.arm-torque-limit> },
+            stiffness: { <kinova.joint_1>: 200.0, <kinova.joint_2>: 200.0, <kinova.joint_3>: 200.0, <kinova.joint_4>: 200.0,
+                         <kinova.joint_5>: 100.0, <kinova.joint_6>: 60.0, <kinova.joint_7>: 20.0 },
+            damping:   { <kinova.joint_1>: 60.0, <kinova.joint_2>: 60.0, <kinova.joint_3>: 60.0, <kinova.joint_4>: 30.0,
+                         <kinova.joint_5>: 15.0, <kinova.joint_6>: 10.0, <kinova.joint_7>: 4.0 }
+        },
+        feed-forward ctrl-place-close-gripper { constraint: <place.close-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-pick.arm-ipk>,
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-open-grasp-hold {
+    handles: <open-grasp-hold>
+    runs-in: <fsm.S_OPEN>
+    monitors {
+        mon-open-done: monitor <open-grasp-hold.until> {
+            satisfied { trigger: event <fsm.E_RETREAT_READY> }
+        }
+    }
+
+    controllers {
+        feed-forward ctrl-open-grasp-hold-open-gripper { constraint: <open-grasp-hold.open-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-pick.arm-ipk>,
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-retreat {
+    handles: <retreat>
+    runs-in: <fsm.S_RETREAT>
+    monitors {
+        mon-retreat-settled: monitor <retreat.until> {
+            satisfied for 0.3 s { trigger: event <fsm.E_RETREAT_SETTLED> }
+        }
+    }
+
+    controllers {
+        pid ctrl-retreat-reach-x   { constraint: <retreat.reach-x>,   output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-retreat-reach-y   { constraint: <retreat.reach-y>,   output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-retreat-reach-z   { constraint: <retreat.reach-z>,   output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        pid ctrl-retreat-align-ori { constraint: <retreat.align-ori>, output-saturation: saturation { max: <shared.spec.max-turn> },  Kp: 3, Ki: 0, Kd: 0, decay: 0 },
+        feed-forward ctrl-retreat-open-gripper { constraint: <retreat.open-gripper> } via <handler-home.gripper-solver>
+    }
+
+    solvers {
+        <handler-home.arm-ivk>,
+        <handler-home.gripper-solver>
+    }
+}
+
+constraint-handler (ns=app) handler-recover {
+    handles: <recover>
+    runs-in: <fsm.S_RECOVER>
+    monitors {
+        mon-recover-hold: monitor <recover.hold-position> {
+            satisfied for 0.1 s { trigger: event <fsm.E_RECOVER> }
+        }
+    }
+
+    controllers {}
+
+    solvers {
+        <handler-pick.arm-ipk>
+    }
+}

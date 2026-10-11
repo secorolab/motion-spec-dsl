@@ -41,6 +41,7 @@ from motion_spec_dsl.classes.validation.handlers import (
     validate_controller_solver_assembly,
     validate_handler_constraint_assembly,
     validate_handler_requirements,
+    validate_inverse_kinematics_solvers,
     validate_kinematics_solvers,
     validate_mobile_platform_solver_quantity,
 )
@@ -78,6 +79,7 @@ def validate_model(model: Model, metamodel=None) -> None:
     validate_handler_requirements(model)
     validate_controller_solver_assembly(model)
     validate_kinematics_solvers(model)
+    validate_inverse_kinematics_solvers(model)
     validate_commanded_quantity_is_measured(model)
     validate_controller_commands(model)
     validate_controlled_expressions(model)

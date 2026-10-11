@@ -163,6 +163,8 @@ class KC_OP(DefinedNamespace):
 
 class KC_OP_EXT(DefinedNamespace):
     ForwardVelocityKinematics: URIRef
+    InversePositionKinematics: URIRef
+    InverseVelocityKinematics: URIRef
 
     _NS = Namespace(f"{URI_SECORO_MM}/kinematic-chain/operators#")
 

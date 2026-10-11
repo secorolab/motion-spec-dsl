@@ -17,6 +17,7 @@ from motion_spec_dsl.classes.constraint_handler import (
     ControllerEntry,
     ControllerType,
     SaturationSpec,
+    SerialChainSolver,
     UntilMonitorRef,
     WhenMonitorRef,
 )
@@ -73,6 +74,7 @@ from motion_spec_dsl.rdf.quantities import emit_context_members
 from motion_spec_dsl.rdf_parser.vocab import (
     ALGO_EXT,
     APP,
+    CSTR,
     CSTR_EXT,
     CSTR_HDL,
     CSTR_HDL_EXT,
@@ -80,6 +82,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
     GEOM_COORD,
     GEOM_ENT,
     GEOM_REL,
+    KC_STAT,
     QUDT_SCHEMA,
     RBDYN_OP,
     RBDYN_OP_EXT,
@@ -145,7 +148,14 @@ def emit_controller_base(em: Emission, ctrl_node: URIRef, ctrl: ControllerEntry,
             (CSTR_HDL.damping, "damping", params.damping),
             (CSTR_HDL["integral-gain"], "integral", params.ki),
         ):
-            if gain is not None:
+            if isinstance(gain, dict):
+                # One gain per joint, each naming the joint it acts on.
+                for entry, value in gain.items():
+                    gain_node = URIRef(f"{ctrl_node}-{suffix}-{entry.joint.name}")
+                    em.graph.add((gain_node, QUDT_SCHEMA.value, Literal(float(value), datatype=XSD.double)))
+                    em.graph.add((gain_node, KC_STAT["of-joint"], URIRef(str(entry.joint.uri))))
+                    em.graph.add((ctrl_node, predicate, gain_node))
+            elif gain is not None:
                 gain_node = URIRef(f"{ctrl_node}-{suffix}")
                 em.graph.add((gain_node, QUDT_SCHEMA.value, Literal(float(gain), datatype=XSD.double)))
                 em.graph.add((ctrl_node, predicate, gain_node))
@@ -173,16 +183,18 @@ def emit_controller_limits(em: Emission, controller_node: URIRef, controller: Co
     params = controller.params
     if params.output_saturation is not None:
         output = declared_uri(f"output-{controller.name}", controller)
-        # Short of a force or torque, a feedback law outputs an acceleration along its constraint.
+        # Short of a force or torque, a feedback law outputs a velocity through IVK, else an acceleration.
+        solver = controller_solver(controller.parent, controller)
+        velocity = isinstance(solver, SerialChainSolver) and solver.algorithm == "IVK"
         if controller.type == ControllerType.FeedForward or command.command_type in (
             QuantityType.Force,
             QuantityType.Torque,
         ):
             output_type = command.command_type
         elif command.view_subspace in ANGULAR_SUBSPACES:
-            output_type = QuantityType.AngularAcceleration
+            output_type = QuantityType.AngularVelocity if velocity else QuantityType.AngularAcceleration
         else:
-            output_type = QuantityType.LinearAcceleration
+            output_type = QuantityType.LinearVelocity if velocity else QuantityType.LinearAcceleration
         add_quantity(em, output, output_type)
         emit_saturation(
             em,
@@ -372,7 +384,8 @@ def emit_constraint_handler(
         else:
             sid = constraint_scalar_id(qty, spec)
         error_id = f"{sid}-err" if spec in shared_specs else f"{sid}-err-{motion.name}"
-        feed_forward = ctrl.type == ControllerType.FeedForward
+        # A joint impedance takes the pose its solver solves for, not an error along the constraint.
+        feed_forward = ctrl.type == ControllerType.FeedForward or command.is_joint_impedance_command
         if (
             qty is not None
             and qty.type == WorldQuantityType.Pose
@@ -387,9 +400,15 @@ def emit_constraint_handler(
         if not feed_forward:
             em.graph.add((ctrl_node, CSTR_HDL["error-signal"], owned_uri(em, error_id, spec.parent)))
         if feed_forward and isinstance(spec.expr, EqualityConstraint) and spec.expr.reference.quantity is not None:
-            em.graph.add(
-                (ctrl_node, CSTR_HDL_EXT["reference-signal"], URIRef(spec.expr.reference.quantity.uri))
-            )
+            reference = URIRef(spec.expr.reference.quantity.uri)
+            # A setpoint generator (an admittance) writes the reference the constraint holds instead.
+            generated = em.graph.value(URIRef(spec.uri), CSTR["reference-value"])
+            if any(
+                (op, RDF.type, CSTR_HDL_EXT.SetpointGenerator) in em.graph
+                for op in em.graph.subjects(ALGO_EXT.out, generated)
+            ):
+                reference = generated
+            em.graph.add((ctrl_node, CSTR_HDL_EXT["reference-signal"], reference))
         em.graph.add((handler_node, CSTR_HDL.controllers, ctrl_node))
         if not feed_forward or isinstance(spec.expr, EqualityConstraint):
             error_ids[spec.uri] = error_id

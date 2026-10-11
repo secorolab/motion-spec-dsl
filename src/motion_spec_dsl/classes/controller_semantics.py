@@ -102,6 +102,8 @@ class ControllerCommandRecord:
     is_posture_torque_command: bool
     # A couple about an axis, not a joint torque; an angle view names no world quantity.
     is_moment_command: bool
+    # An impedance through inverse position kinematics: a torque on every joint of the chain.
+    is_joint_impedance_command: bool = False
 
 
 def alignment_is_pointwise(constraint: ConstraintSpecification) -> bool:
@@ -212,6 +214,26 @@ def controller_command_record(
         or infer_command_type(raw_subspace)
         or infer_command_type(view_subspace)
     )
+    # Through inverse position kinematics the law acts on the joints toward the solved posture.
+    solver = controller_solver(resolved.parent, resolved)
+    if (
+        resolved.type == ControllerType.Impedance
+        and isinstance(solver, SerialChainSolver)
+        and solver.algorithm == "IPK"
+    ):
+        return ControllerCommandRecord(
+            controller=resolved,
+            constraint=constraint,
+            quantity=quantity,
+            view_subspace=view_subspace,
+            axis=str(axis) if axis is not None else None,
+            command_type=QuantityType.Torque,
+            controlled_axes=(),
+            is_force_command=False,
+            is_posture_torque_command=False,
+            is_moment_command=False,
+            is_joint_impedance_command=True,
+        )
     # An impedance law commands through f_ext; the constrained subspace picks force or moment.
     if resolved.type == ControllerType.Impedance:
         command_type = (

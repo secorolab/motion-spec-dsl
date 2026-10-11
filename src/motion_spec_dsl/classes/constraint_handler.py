@@ -312,10 +312,15 @@ class ControllerAlias(ControllerEntry):
         self.solver = controller.solver
 
 
-def controller_gains(terms) -> dict[ControllerParamName, float]:
-    """The gains a controller's authored terms state, by name."""
+def controller_gains(terms) -> dict[ControllerParamName, float | dict]:
+    """The gains a controller's authored terms state, by name: one value, or one per joint entry."""
+    # Keyed by the entry, not its joint: an instanced-tree joint is rebound after construction.
     return {
-        authored_enum(ControllerParamName, str(term.name)): const_value(term.value)
+        authored_enum(ControllerParamName, str(term.name)): (
+            const_value(term.value)
+            if term.value is not None
+            else {gain: const_value(gain.value) for gain in term.joints}
+        )
         for term in terms
     }
 
@@ -402,8 +407,16 @@ class SolverLimits:
         self.entries = entries
 
 
-SERIAL_CHAIN_ALGORITHMS = {"achd": "ACHD", "rne": "RNE", "fpk": "FPK", "fvk": "FVK"}
+SERIAL_CHAIN_ALGORITHMS = {
+    "achd": "ACHD",
+    "rne": "RNE",
+    "fpk": "FPK",
+    "fvk": "FVK",
+    "ipk": "IPK",
+    "ivk": "IVK",
+}
 KINEMATICS_ALGORITHMS = {"FPK", "FVK"}
+INVERSE_KINEMATICS_ALGORITHMS = {"IPK", "IVK"}
 MOBILE_PLATFORM_ALGORITHMS = {
     "velocity-composition": "VelocityComposition",
     "velocity-distribution": "VelocityDistribution",
@@ -413,7 +426,8 @@ MOBILE_PLATFORM_ALGORITHMS = {
 
 
 class SerialChainSolver(NamedNamespaceObject):
-    """A solver over one kinematic chain: dynamics (ACHD, RNE) or forward kinematics (FPK, FVK)."""
+    """A solver over one kinematic chain: dynamics (ACHD, RNE), forward kinematics (FPK, FVK) or
+    inverse kinematics (IPK, IVK)."""
 
     def __init__(self, parent, name, agent, algorithm, limits, gravity_value) -> None:
         super().__init__(parent=parent, name=name)

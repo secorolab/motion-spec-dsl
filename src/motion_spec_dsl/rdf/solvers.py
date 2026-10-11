@@ -82,6 +82,8 @@ _SERIAL_CHAIN_ALGORITHM_RDF = {
     "RNE": SLV.RecursiveNewtonEulerAlgorithm,
     "FPK": KC_OP.ForwardPositionKinematics,
     "FVK": KC_OP_EXT.ForwardVelocityKinematics,
+    "IPK": KC_OP_EXT.InversePositionKinematics,
+    "IVK": KC_OP_EXT.InverseVelocityKinematics,
 }
 
 

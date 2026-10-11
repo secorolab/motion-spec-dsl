@@ -154,6 +154,11 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     else:
         view_type, view_subspace = _COMPOSITE_PART_VIEWS[(quantity.type, subspace)]
     suffix = ".".join(part for part in (subspace, axis) if part is not None)
+    if pose_part and subspace == "position" and axis is not None:
+        # A pose stated coordinate-wise already names this axis: its literal or the quantity it references.
+        stated = em.graph.value(URIRef(f"{quantity.uri}.{suffix}-view"), MAP.subobject)
+        if stated is not None:
+            return stated
     node = URIRef(f"{quantity.uri}.{suffix}")
     path = quantity.type == ReferenceGeneratorType.Path
     super_node = URIRef(f"{quantity.uri}/reference") if path else URIRef(quantity.uri)
