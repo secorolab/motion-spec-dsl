@@ -74,7 +74,6 @@ from motion_spec_dsl.rdf.quantities import emit_context_members
 from motion_spec_dsl.rdf_parser.vocab import (
     ALGO_EXT,
     APP,
-    CSTR,
     CSTR_EXT,
     CSTR_HDL,
     CSTR_HDL_EXT,
@@ -400,14 +399,9 @@ def emit_constraint_handler(
         if not feed_forward:
             em.graph.add((ctrl_node, CSTR_HDL["error-signal"], owned_uri(em, error_id, spec.parent)))
         if feed_forward and isinstance(spec.expr, EqualityConstraint) and spec.expr.reference.quantity is not None:
-            reference = URIRef(spec.expr.reference.quantity.uri)
-            # A setpoint generator (an admittance) writes the reference the constraint holds instead.
-            generated = em.graph.value(URIRef(spec.uri), CSTR["reference-value"])
-            if any(
-                (op, RDF.type, CSTR_HDL_EXT.SetpointGenerator) in em.graph
-                for op in em.graph.subjects(ALGO_EXT.out, generated)
-            ):
-                reference = generated
+            # A generator's output when one rewrites the reference, else the whole quantity stated.
+            plan = em.reference_plans[spec]
+            reference = plan.admittance or plan.profile or URIRef(spec.expr.reference.quantity.uri)
             em.graph.add((ctrl_node, CSTR_HDL_EXT["reference-signal"], reference))
         em.graph.add((handler_node, CSTR_HDL.controllers, ctrl_node))
         if not feed_forward or isinstance(spec.expr, EqualityConstraint):

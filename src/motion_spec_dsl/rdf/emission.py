@@ -63,6 +63,8 @@ class Emission:
         self.config_resource: URIRef | None = None
         self.controller_by_spec: dict[ConstraintSpecification, Any] = {}
         self.profiled_controller_by_spec: dict[ConstraintSpecification, Any] = {}
+        # A constraint's ReferencePlan, recorded by the constraint emitter before its handler runs.
+        self.reference_plans: dict[Any, Any] = {}
         # The context quantities a controller drives: an expression among them needs its gradient.
         self.driven_quantities: set[Any] = set()
         for handler in self.handlers:

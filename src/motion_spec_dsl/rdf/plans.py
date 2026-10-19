@@ -103,6 +103,32 @@ class GeometricDistancePlan:
     target: WorldQuantity
 
 
+@dataclass(frozen=True)
+class ReferencePlan:
+    """The reference a constraint is held to, and what writes it while the motion runs.
+
+    The constraint emitter records one per constraint as it decides the reference, and anything
+    emitted later (a handler's controllers) reads it here instead of from the graph.
+
+    - `stated`: the node the model writes down: a literal, a quantity or a view of one, a
+      duration, or a goal status. Its value is fixed for the run, or read from the deployment
+      config or a snapshot when the quantity says so. None when only a generator writes it.
+    - `path`: the view of a path evaluator's output, for a constraint held `on` a path.
+    - `profile`: a velocity profile's output, shaping the reference toward `stated` (or toward
+      the profile's own top speed along a path).
+    - `admittance`: an admittance filter's output, yielding the reference to the measured
+      force. It supersedes a profile.
+    - `reference`: what the constraint's `cstr:reference-value` holds: the last of the
+      generators above that applies, else `stated`.
+    """
+
+    stated: URIRef | None
+    path: URIRef | None
+    profile: URIRef | None
+    admittance: URIRef | None
+    reference: URIRef
+
+
 def derived_scalar_spec(em: Emission, quantity: ContextQuantity) -> ConstraintSpecification:
     """A spec scalar's view as a constraint, one per quantity so its plan is built once."""
     if quantity not in em.derived_specs:

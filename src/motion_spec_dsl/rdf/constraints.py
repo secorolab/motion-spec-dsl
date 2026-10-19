@@ -66,7 +66,7 @@ from motion_spec_dsl.rdf.expressions import (
 )
 from motion_spec_dsl.rdf.geometry import emit_profile_view_node, view_node
 from motion_spec_dsl.rdf.model import CONSTRAINT_TYPE_OVERRIDE, CSTR_TYPE_NAME, ROS, SCALAR_UNIT
-from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
+from motion_spec_dsl.rdf.plans import ReferencePlan, resolve_constraint_quantity
 from motion_spec_dsl.rdf.quantities import (
     emit_context_members,
     emit_duration_measure,
@@ -237,25 +237,37 @@ def emit_constraints(
             path = view.on.path.quantity
             path = path.ref if isinstance(path, ContextQuantityAlias) else path
             em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-            em.graph.add((node, CSTR["reference-value"], emit_context_ref_view_node(em, path, subspace, axis)))
+            path_reference = emit_context_ref_view_node(em, path, subspace, axis)
+            em.reference_plans[spec] = ReferencePlan(
+                None, path_reference, None, None, path_reference
+            )
+            em.graph.add((node, CSTR["reference-value"], path_reference))
             em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
             emit_constraint_tolerance(em, node, spec, motion, scalar_t)
             continue
         expr = spec.expr
         if isinstance(expr, EqualityConstraint):
             em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-            ref_node = constraint_reference_node(
+            stated = constraint_reference_node(
                 em, expr.reference, motion, f"{spec.name}-ref", subspace, axis, scalar_t
             )
+            profile_node = admittance_node = None
             profiled = em.profiled_controller_by_spec.get(spec)
             if profiled is not None:
-                ref_node = emit_velocity_profile_reference(em, profiled, spec, ref_node, scalar_t, None)
+                profile_node = emit_velocity_profile_reference(
+                    em, profiled, spec, stated, scalar_t, None
+                )
             admittance = expr.reference.quantity
             if isinstance(admittance, ContextQuantityAlias):
                 admittance = admittance.ref
             if isinstance(admittance, ContextQuantity) and admittance.type == ReferenceGeneratorType.Admittance:
-                ref_node = emit_admittance_reference(em, em.controller_by_spec.get(spec), spec, admittance, scalar_t)
-            em.graph.add((node, CSTR["reference-value"], ref_node))
+                admittance_node = emit_admittance_reference(
+                    em, em.controller_by_spec.get(spec), spec, admittance, scalar_t
+                )
+            reference = admittance_node or profile_node or stated
+            plan = ReferencePlan(stated, None, profile_node, admittance_node, reference)
+            em.reference_plans[spec] = plan
+            em.graph.add((node, CSTR["reference-value"], plan.reference))
         elif isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
             em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
             em.graph.add(
@@ -424,8 +436,10 @@ def emit_elapsed_constraint(em: Emission, node: URIRef, spec: ConstraintSpecific
         durations = [(CSTR.threshold, expr.threshold, f"{spec.name}-threshold")]
     else:
         em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
+        stated = duration_node(em, expr.reference, motion, f"{spec.name}-reference")
+        em.reference_plans[spec] = ReferencePlan(stated, None, None, None, stated)
+        em.graph.add((node, CSTR["reference-value"], stated))
         durations = [
-            (CSTR["reference-value"], expr.reference, f"{spec.name}-reference"),
             (
                 CSTR_EXT.tolerance,
                 spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration),
@@ -476,6 +490,7 @@ def emit_along_path_constraint(
     profile_node = declared_uri(f"profile-{spec.name}-{ctrl.name}", ctrl)
     em.graph.add((profile_node, GEOM_OP_EXT.path, path_geometry_node(path)))
     em.graph.add((profile_node, GEOM_OP_EXT["path-parameter"], declared_uri(f"{path.name}-s", path)))
+    em.reference_plans[spec] = ReferencePlan(None, None, ref_node, None, ref_node)
     em.graph.add((node, CSTR["reference-value"], ref_node))
     # A commanded speed is never met exactly either.
     emit_constraint_tolerance(em, node, spec, motion, QuantityType.LinearVelocity)
@@ -542,6 +557,7 @@ def emit_detect_acts(em: Emission, motion: GuardedMotion) -> None:
             em.graph.add((node, CSTR.quantity, URIRef(f"{item.act.uri}.status")))
             reference = URIRef(f"{item.uri}-reference")
             em.graph.add((reference, RDF.value, Literal(item.status_constant)))
+            em.reference_plans[item] = ReferencePlan(reference, None, None, None, reference)
             em.graph.add((node, CSTR["reference-value"], reference))
 
 
