@@ -29,6 +29,7 @@ from motion_spec_dsl.classes.validation.detects import validate_detects
 from motion_spec_dsl.classes.validation.execution_context import (
     validate_config_poses,
     validate_device_bindings,
+    validate_simulator_name,
 )
 from motion_spec_dsl.classes.validation.expressions import (
     validate_controlled_expressions,
@@ -86,6 +87,7 @@ def validate_model(model: Model, metamodel=None) -> None:
     validate_mobile_platform_solver_quantity(model)
     validate_perturbations(model)
     validate_device_bindings(model)
+    validate_simulator_name(model)
     validate_config_poses(model)
     validate_sampled_quantities(model)
     validate_ros(model)

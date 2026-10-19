@@ -26,9 +26,11 @@ def validate_manifest(app_model: str | Path, *, meta_shacl: bool = False) -> tup
 
 
 def validate_dataset(dataset: rdflib.Dataset, *, meta_shacl: bool = False) -> tuple[bool, str]:
-    """Validate a loaded application dataset against the shapes its manifest lists.
+    """Validate DATASET against the shapes its manifest lists under `app:constraints`.
 
-    Returns conformance plus the SHACL report. Raises ValueError when the manifest lists no shapes.
+    Returns conformance and the SHACL report. The dataset is validated as the union of its
+    graphs, so a shape may span the model and its imports. Raises ValueError when the manifest
+    lists no shapes, and the parser's error when a listed shape cannot be loaded.
     """
     locations = {o for _, _, o, _ in dataset.quads((None, APP["constraints"], None, None))}
     if not locations:

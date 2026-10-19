@@ -285,9 +285,12 @@ def validate_kinematics_solvers(model: Model) -> None:
 def validate_inverse_kinematics_solvers(model: Model) -> None:
     """An inverse-kinematics solver commands joint positions or velocities, never torques.
 
-    `ipk` solves for the reference pose of a `.position` and an `.orientation` equality on one
-    world pose, and an impedance controller through it on either acts on the joints. `ivk` takes
-    velocity commands from pid and feed-forward controllers.
+    `ipk` solves for the reference pose of one world pose whose `.position` and `.orientation`
+    are each held equal to the same pose's parts; an impedance controller through it acts on the
+    joints toward that solution and states both stiffness and damping, one value or one per
+    joint. `ivk` takes velocity commands from pid, feed-forward and admittance controllers, and
+    neither solver takes limits; `ivk` takes no gravity either. Gains per joint belong only to
+    an impedance through `ipk`, each joint stated once.
     """
     for handler in get_children_of_type(ConstraintHandler, model):
         solvers = [item.ref.solver if isinstance(item, SolverAlias) else item for item in handler.solvers]
@@ -305,6 +308,17 @@ def validate_inverse_kinematics_solvers(model: Model) -> None:
                     "through 'ipk' acts on joints",
                     **get_location(item),
                 )
+            for label in ("stiffness", "damping"):
+                gains = getattr(ctrl.params, label)
+                if not isinstance(gains, dict):
+                    continue
+                joints = [str(entry.joint.uri) for entry in gains]
+                if len(joints) != len(set(joints)):
+                    raise TextXSemanticError(
+                        f"controller '{ctrl.name}' states {label} for a joint twice -- one gain "
+                        "per joint",
+                        **get_location(item),
+                    )
         if not inverse:
             continue
         for solver in inverse:
@@ -419,7 +433,7 @@ def validate_mobile_platform_solver_quantity(model: Model) -> None:
 
 
 def validate_controller_commands(model: Model) -> None:
-    """Every controller command can be built: right subspace, a profile, and a line of action."""
+    """Every controller command can be built: right subspace, a reference, a profile, a line of action."""
     controlled = set()
     for handler in get_children_of_type(ConstraintHandler, model):
         for item in handler.controllers:
@@ -436,6 +450,15 @@ def validate_controller_commands(model: Model) -> None:
                     raise TextXSemanticError(
                         f"controller '{ctrl.name}' constrains a norm view -- nothing can command a "
                         "norm",
+                        **location,
+                    )
+                if ctrl.type == ControllerType.FeedForward and not (
+                    isinstance(spec.expr, EqualityConstraint)
+                    and spec.expr.reference.quantity is not None
+                ):
+                    raise TextXSemanticError(
+                        f"feed-forward controller '{ctrl.name}' drives '{spec.name}', which states "
+                        "no 'equal to' reference -- feed-forward commands from the reference alone",
                         **location,
                     )
                 if command.view_subspace in ANGULAR_SUBSPACES and ctrl.command_type == QuantityType.Force:

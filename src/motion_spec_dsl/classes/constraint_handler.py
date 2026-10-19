@@ -285,7 +285,11 @@ class ControllerEntry(NamedNamespaceObject):
 
 
 class ControllerRef:
-    """A controller named through the handler that declares it."""
+    """A controller named by its qualified name, e.g. `handler.controller`.
+
+    textX's default FQN scoping resolves it, so CONTROLLER is the declared entry, which may itself
+    be an alias of a controller in another handler.
+    """
 
     def __init__(self, parent, controller) -> None:
         self.parent = parent
@@ -426,8 +430,13 @@ MOBILE_PLATFORM_ALGORITHMS = {
 
 
 class SerialChainSolver(NamedNamespaceObject):
-    """A solver over one kinematic chain: dynamics (ACHD, RNE), forward kinematics (FPK, FVK) or
-    inverse kinematics (IPK, IVK)."""
+    """A solver over one agent's kinematic chain, by ALGORITHM.
+
+    Dynamics (`achd`, `rne`) turn commanded forces into joint torques; forward kinematics
+    (`fpk`, `fvk`) only read the chain's pose or twist; inverse kinematics (`ipk`, `ivk`) solve
+    for joint positions or velocities. The inverse solvers take no LIMITS, and `ivk` no
+    GRAVITY_VALUE.
+    """
 
     def __init__(self, parent, name, agent, algorithm, limits, gravity_value) -> None:
         super().__init__(parent=parent, name=name)

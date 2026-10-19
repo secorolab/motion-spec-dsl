@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import re
+
 from scene_dsl.classes.ktree import KinematicTreeInstance
 from scene_dsl.classes.scene import Agent
 from scene_dsl.classes.sensors import ForceTorqueSensorSpec
@@ -45,6 +47,23 @@ def validate_device_bindings(model: Model) -> None:
                     **get_location(binding),
                 )
             bound[str(target.uri)] = binding.device
+
+
+def validate_simulator_name(model: Model) -> None:
+    """Reject a simulator name that cannot end the platform's IRI.
+
+    The simulation platform is minted as the context's namespace plus the lowercased name, so
+    the name is an identifier: a letter, then letters, digits, `_` or `-`. `schema:name` keeps
+    the name as written.
+    """
+    for context in get_children_of_type(ExecutionContext, model):
+        platform = context.platform
+        if platform.kind == "simulation" and not re.fullmatch(r"[A-Za-z][\w-]*", platform.name):
+            raise TextXSemanticError(
+                f"simulator name '{platform.name}' is not an identifier -- it names the "
+                "platform's IRI, so it takes letters, digits, '_' and '-' only",
+                **get_location(platform),
+            )
 
 
 def validate_config_poses(model: Model) -> None:
