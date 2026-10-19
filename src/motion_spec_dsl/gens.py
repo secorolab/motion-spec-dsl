@@ -102,11 +102,15 @@ def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None
     generate(model, output_dir, kwargs.get("format", "json-ld"))
 
 
-def generate(model, output_dir: Path, graph_format: str = "json-ld") -> Dataset:
-    """Write the model's one document and return it as a dataset.
+def generate(
+    model, output_dir: Path, graph_format: str = "json-ld", root: Path | None = None
+) -> Dataset:
+    """Write the model's one RDF document into OUTPUT_DIR and return it as a dataset.
 
-    The manifest, the model and the DSL's provenance are its named graphs. GRAPH_FORMAT is one of
-    `GRAPH_FORMATS`.
+    The document's named graphs are the application manifest, the model and the DSL's
+    provenance. GRAPH_FORMAT is one of `GRAPH_FORMATS`. Every file the provenance names is a
+    location relative to ROOT, the output directory unless given; a JSON-LD document writes
+    ROOT's path once, as the `root` prefix.
     """
     if graph_format not in GRAPH_FORMATS:
         raise ValueError(f"graph format '{graph_format}' is not supported -- use one of {list(GRAPH_FORMATS)}")
@@ -114,7 +118,10 @@ def generate(model, output_dir: Path, graph_format: str = "json-ld") -> Dataset:
     dataset, context = build_dataset(model)
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / f"{Path(model._tx_filename).stem}.{GRAPH_FORMATS[graph_format]}"
-    provenance = build_provenance_document(model, [path.name], output_dir, (started, datetime.now(timezone.utc)))
+    root = (root or output_dir).resolve()
+    provenance = build_provenance_document(
+        model, [path.name], output_dir, root, (started, datetime.now(timezone.utc))
+    )
     validate_provenance(provenance)
     manifest = build_manifest(dataset.default_graph)
     document = Dataset(default_union=True)
@@ -125,7 +132,9 @@ def generate(model, output_dir: Path, graph_format: str = "json-ld") -> Dataset:
     provenance_graph += provenance
     if graph_format == "json-ld":
         # PROV's published context loses the model's qualified-usage nodes when compacting this graph.
-        serialized = document.serialize(format="json-ld", indent=2, context=[manifest["@context"], context])
+        # The root's path is written once, as a prefix every location compacts to.
+        prefixes = [manifest["@context"], context, {"root": f"{root.as_uri()}/"}]
+        serialized = document.serialize(format="json-ld", indent=2, context=prefixes)
     else:
         serialized = document.serialize(format=graph_format)
     path.write_text(serialized.decode() if isinstance(serialized, bytes) else serialized)

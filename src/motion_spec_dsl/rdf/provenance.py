@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import pwd
 import re
 from datetime import datetime, timezone
@@ -13,12 +14,13 @@ from pathlib import Path
 from rdf_utils.models.prov import (
     add_agent,
     add_file_entity,
+    add_relative_location,
     get_pkg_info,
     load_pkg_prov,
     load_transformation_prov,
 )
 from rdf_utils.models.vocab import URI_PROV_EXT_TYPE_SPECIFICATION
-from rdflib import Graph, Literal
+from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import PROV, RDF, Namespace
 from textx import get_model
 from textx.scoping import get_included_models
@@ -41,7 +43,11 @@ def file_mtime(path: Path) -> datetime | None:
 
 
 def build_provenance_document(
-    model: Model, artifact_names: list[str], output_dir: Path, span: tuple[datetime, datetime]
+    model: Model,
+    artifact_names: list[str],
+    output_dir: Path,
+    root: Path,
+    span: tuple[datetime, datetime],
 ) -> Graph:
     """The DSL's own provenance: who authored each source and what motion-spec-dsl made of them."""
     paths = {Path(included._tx_filename).resolve(): None for included in get_included_models(model)}
@@ -63,7 +69,9 @@ def build_provenance_document(
         # The file's OS account is all a source file can say of its author.
         person = MSPROV[f"agent/os-account/{_UNSLUGGED.sub('_', owner).strip('_') or 'item'}"]
         add_agent(graph, person, (PROV.Person,), name=owner)
-        add_file_entity(graph, source_id, location=str(source), generated_by=activity)
+        location = URIRef(f"{source_id}/location")
+        add_relative_location(graph, location, os.path.relpath(source, root.resolve()), root)
+        add_file_entity(graph, source_id, location=location, generated_by=activity)
         graph.add((activity, RDF.type, PROV.Activity))
         graph.add((activity, RDF.type, URI_PROV_EXT_TYPE_SPECIFICATION))
         graph.add((activity, PROV.wasAssociatedWith, person))
@@ -77,7 +85,9 @@ def build_provenance_document(
         path = (output_dir / name).resolve()
         target_id = MSPROV[f"entity/generated/{_UNSLUGGED.sub('_', path.name).strip('_') or 'item'}"]
         # The document carries this graph, so its own write time is not yet known.
-        add_file_entity(graph, target_id, location=str(path), generated_by=activity)
+        location = URIRef(f"{target_id}/location")
+        add_relative_location(graph, location, os.path.relpath(path, root.resolve()), root)
+        add_file_entity(graph, target_id, location=location, generated_by=activity)
         target_ids.append(target_id)
     load_transformation_prov(graph, activity, source_ids, target_ids, agent, *span)
     return graph
