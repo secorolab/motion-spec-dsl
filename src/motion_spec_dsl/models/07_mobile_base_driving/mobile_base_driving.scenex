@@ -16,7 +16,7 @@ scene inst (ns=mbd_mjc) mobile_base_driving_scene_mjc {
 
     agn <agents.eddie> {
         model eddie-mjc as mjcf {
-            sys path = 'src/eddie_description/mujoco/mobile_platform.xml'
+            ros pkg = 'eddie_description', path = 'mujoco/mobile_platform.xml'
             map tree <eddie> to "base"
         }
     }

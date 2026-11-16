@@ -15,12 +15,15 @@ from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf_parser.check import validate_dataset
 
 MODELS = Path(__file__).parents[1] / "src" / "motion_spec_dsl" / "models"
+NEEDS_ROS = {"07_mobile_base_driving", "08_mobile_base_table_alignment"}
 
 
 @pytest.mark.parametrize(
     "robmot", list(MODELS.glob("*/*.robmot")), ids=lambda robmot: robmot.parent.name
 )
 def test_an_example_generates_a_conforming_graph(robmot: Path, tmp_path: Path) -> None:
+    if robmot.parent.name in NEEDS_ROS:
+        pytest.skip("its base model is in the ROS package eddie_description")
     authored = motion_spec_metamodel().model_from_file(str(robmot))
     dataset = generate(authored, tmp_path)
     # The shapes span documents: a frame or an event is typed by the scene or FSM graph.
