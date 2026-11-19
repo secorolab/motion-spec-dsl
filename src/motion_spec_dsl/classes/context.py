@@ -493,15 +493,6 @@ GEOMETRIC_OPERAND_KINDS = {
 }
 
 
-def is_body_line_distance(binary) -> bool:
-    """Whether a point-from-line view's line rides the frame the point is measured against."""
-    left, right = binary.left, binary.right
-    if geometric_operand_kind(left) != "point" or geometric_operand_kind(right) != "line":
-        return False
-    wrt = geo_prop(left.props, GeometricPropKey.Wrt)
-    return wrt is not None and wrt == geo_prop(right.props, GeometricPropKey.Of)
-
-
 # Table II distance/projection operators by (first, second) operand kind. Line-line order is no
 # key: `in1`/`in2` decide whether `LineOnLineProjection` computes s1 or s2.
 GEOMETRIC_DISTANCE_OPS: dict[tuple[str, str], str] = {

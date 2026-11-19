@@ -33,14 +33,15 @@ from motion_spec_dsl.classes.context import (
     JOINT_SCALAR_TYPES,
     AngleBetweenView,
     ContextQuantityAlias,
+    GeometricPropKey,
     QuantityType,
     SubSpace,
     VectorXYZ,
     WorldQuantity,
     WorldQuantityAlias,
     WorldQuantityType,
+    geo_prop,
     geometric_operand_kind,
-    is_body_line_distance,
 )
 
 SUBSPACE_ALIAS: dict[str, str] = {
@@ -168,9 +169,12 @@ def constraint_view_subspace(constraint: ConstraintSpecification) -> str | None:
         kinds = (geometric_operand_kind(binary.left), geometric_operand_kind(binary.right))
         if form == ViewForm.ProjectionOn:
             op_type = GEOMETRIC_PROJECTION_OPS.get(kinds)
-        elif GEOMETRIC_DISTANCE_OPS.get(kinds) == "PointLineToLinearDistance" and (
-            is_body_line_distance(binary)
+        elif (
+            GEOMETRIC_DISTANCE_OPS.get(kinds) == "PointLineToLinearDistance"
+            and (wrt := geo_prop(binary.left.props, GeometricPropKey.Wrt)) is not None
+            and wrt == geo_prop(binary.right.props, GeometricPropKey.Of)
         ):
+            # The line rides the frame the point is measured against.
             op_type = BODY_LINE_DISTANCE_OP
         else:
             op_type = GEOMETRIC_DISTANCE_OPS.get(kinds)

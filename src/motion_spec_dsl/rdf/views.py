@@ -55,7 +55,6 @@ from motion_spec_dsl.rdf.geometry import (
 )
 from motion_spec_dsl.rdf.model import WORLD_SPECS
 from motion_spec_dsl.rdf.plans import (
-    DistancePlan,
     angle_plan,
     distance_plan,
     geometric_distance_plan,
@@ -150,28 +149,6 @@ def emit_scalar_views(
         add_quantity(em, owned_uri(em, f"rotation-{motion.name}", motion), QuantityType.Angle)
 
 
-def emit_distance_operand_selection(em: Emission, distance_node: URIRef, plan: DistancePlan) -> None:
-    """Record, as PROV, which pose coordinate each distance endpoint names.
-
-    Its two origin Points cannot tell a live pose from its own snapshot over the same frame.
-    """
-    policy = owned_uri(em, "coord-policy/distance-operand", None)
-    for role, operand in (("start", plan.start), ("end", plan.end)):
-        chosen = URIRef(operand.uri)
-        relation = em.graph.value(chosen, URI_GEOM_PRED_OF_POSE)
-        if relation is None:
-            continue
-        record_coord_selection(
-            em,
-            URIRef(f"{distance_node}-{role}-selection"),
-            relation,
-            PoseModel(relation, em.graph).coordinate_ids,
-            chosen,
-            policy,
-            "distance operand: the coordinate the constraint names",
-        )
-
-
 def distance_relation(
     em: Emission, cache: dict, kind: str, a_uri: str, b_uri: str, relation_type: URIRef
 ) -> URIRef:
@@ -249,7 +226,23 @@ def emit_map_operations(
             GEOM_REL.PointToPointDistance,
         )
         em.graph.add((distance_node, GEOM_COORD.of, relation))
-        emit_distance_operand_selection(em, distance_node, plan)
+        # PROV records which pose coordinate each endpoint names: the two origin Points cannot tell
+        # a live pose from its own snapshot over the same frame.
+        policy = owned_uri(em, "coord-policy/distance-operand", None)
+        for role, operand in (("start", plan.start), ("end", plan.end)):
+            chosen = URIRef(operand.uri)
+            pose_relation = em.graph.value(chosen, URI_GEOM_PRED_OF_POSE)
+            if pose_relation is None:
+                continue
+            record_coord_selection(
+                em,
+                URIRef(f"{distance_node}-{role}-selection"),
+                pose_relation,
+                PoseModel(pose_relation, em.graph).coordinate_ids,
+                chosen,
+                policy,
+                "distance operand: the coordinate the constraint names",
+            )
     # Table IIb: the angles share the rotated direction; relation, operator and error differ.
     for spec in constraints:
         form = view_form(spec)
@@ -372,10 +365,9 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
             continue
         path = operand.path.quantity
         path = path.ref if isinstance(path, ContextQuantityAlias) else path
-        projection_node = declared_uri(f"projection-{path.name}", path)
-        if projection_node in em.path_projections:
+        if path in em.followed_paths:
             continue
-        em.path_projections.add(projection_node)
+        projection_node = declared_uri(f"projection-{path.name}", path)
         moved = resolve_world_quantity(operand.moved, world_qtys)
         path_node = path_geometry_node(path)
         as_seen_by = owned_uri(em, geo_prop(moved.props, "as-seen-by") or geo_prop(moved.props, "wrt"), moved)
@@ -385,6 +377,7 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         em.graph.add((parameter_node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
         speed_node = declared_uri(f"{path.name}-along-speed", path)
         add_quantity(em, speed_node, QuantityType.LinearVelocity)
+        em.followed_paths[path] = (parameter_node, speed_node)
         # Only the projection reads the robot; the operators below are functions of its parameter.
         em.graph.add((projection_node, RDF.type, GEOM_OP_EXT.PathProjection))
         em.graph.add((projection_node, GEOM_OP_EXT.path, path_node))
@@ -394,8 +387,8 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         em.graph.add((frame_node, RDF.type, GEOM_OP_EXT.PathTangentFrame))
         em.graph.add((frame_node, GEOM_OP_EXT.path, path_node))
         em.graph.add((frame_node, GEOM_OP_EXT["path-parameter"], parameter_node))
-        for term in ("tangent", "normal-a", "normal-b"):
-            direction_node = declared_uri(f"{path.name}-{term}", path)
+        directions = {term: declared_uri(f"{path.name}-{term}", path) for term in ("tangent", "normal-a", "normal-b")}
+        for term, direction_node in directions.items():
             em.graph.add((direction_node, RDF.type, QUDT_SCHEMA.Quantity))
             emit_direction_coordinate(em, direction_node, as_seen_by)
             em.graph.add((frame_node, GEOM_OP_EXT[term], direction_node))
@@ -411,7 +404,7 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         along_node = declared_uri(f"along-{path.name}", path)
         em.graph.add((along_node, RDF.type, GEOM_OP_EXT.TwistToLinearVelocityAlong))
         em.graph.add((along_node, GEOM_OP["in"], URIRef(twist.uri)))
-        em.graph.add((along_node, GEOM_OP.direction, declared_uri(f"{path.name}-tangent", path)))
+        em.graph.add((along_node, GEOM_OP.direction, directions["tangent"]))
         em.graph.add((along_node, GEOM_OP_EXT["along-speed"], speed_node))
         # The pose the path carries there is what the setpoint follows.
         evaluator_node = declared_uri(f"evaluator-{path.name}", path)
@@ -419,4 +412,4 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         em.graph.add((evaluator_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
         em.graph.add((evaluator_node, GEOM_OP_EXT.path, path_node))
         em.graph.add((evaluator_node, GEOM_OP_EXT["path-parameter"], parameter_node))
-        em.graph.add((evaluator_node, GEOM_OP.out, URIRef(f"{path.uri}/reference")))
+        em.graph.add((evaluator_node, GEOM_OP.out, em.path_references[path]))

@@ -11,13 +11,12 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 from rdf_utils import DatasetFormat
 from rdf_utils.constraints import check_shacl_constraints
 from rdf_utils.namespace import URL_MM_PROV_EXT_SHACL, URL_MM_PROV_SHACL
-from rdflib import Dataset, Graph, URIRef
+from rdflib import Dataset, URIRef
 
 from motion_spec_dsl.rdf.dataset import build_dataset
 from motion_spec_dsl.rdf.provenance import record_generation
@@ -45,58 +44,23 @@ class LevelNameFilter(logging.Filter):
         return True
 
 
-def stamp_lines() -> None:
-    """Log in the caller's format when it names one, so a toolchain reads as one stream."""
-    # textx gives the root logger the bare message and runs the generator in its own process.
-    pattern = os.environ.get("MOTION_SPEC_LOG_FORMAT")
-    if not pattern or any(isinstance(h, logging.StreamHandler) for h in log.handlers):
-        return
-    handler = logging.StreamHandler()
-    labels = json.loads(os.environ.get("MOTION_SPEC_LOG_LEVELS") or "{}")
-    if not handler.stream.isatty():
-        pattern = _ANSI.sub("", pattern)
-        labels = {level: _ANSI.sub("", label) for level, label in labels.items()}
-    handler.setFormatter(logging.Formatter(pattern, datefmt=os.environ.get("MOTION_SPEC_LOG_DATEFMT") or None))
-    handler.addFilter(LevelNameFilter(labels))
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
-    log.propagate = False
-
-
-def build_manifest(graph: Graph) -> dict[str, Any]:
-    """The app manifest: the shapes the model graph is checked against.
-
-    The shapes are those of every vocabulary GRAPH uses, so a model is checked against what it
-    states and nothing else.
-    """
-    terms = {term for triple in graph for term in triple if isinstance(term, URIRef)}
-    shapes = {
-        shape
-        for namespace, files in SHAPES.items()
-        if any(term in namespace for term in terms)
-        for shape in files
-    }
-    # Metamodel prefixes resolve through rdf-utils, so the manifest carries no machine paths.
-    return {
-        "@context": {
-            "@version": 1.1,
-            "app": "https://comp-rob2b.github.io/metamodels/application/",
-            "constraints": {
-                "@id": "app:constraints",
-                "@type": "@id",
-                "@container": "@set",
-                "@context": {"@base": "https://comp-rob2b.github.io/metamodels/"},
-            },
-        },
-        "@id": "https://secorolab.github.io/models/generated/",
-        "@graph": [{"constraints": list(shapes)}],
-    }
-
-
 def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None:
     """textx generator: write the model's document in `format`, JSON-LD by default."""
     del metamodel, overwrite, debug
-    stamp_lines()
+    # Log in the caller's format when it names one, so a toolchain reads as one stream: textx
+    # gives the root logger the bare message and runs the generator in its own process.
+    pattern = os.environ.get("MOTION_SPEC_LOG_FORMAT")
+    if pattern and not any(isinstance(h, logging.StreamHandler) for h in log.handlers):
+        handler = logging.StreamHandler()
+        labels = json.loads(os.environ.get("MOTION_SPEC_LOG_LEVELS") or "{}")
+        if not handler.stream.isatty():
+            pattern = _ANSI.sub("", pattern)
+            labels = {level: _ANSI.sub("", label) for level, label in labels.items()}
+        handler.setFormatter(logging.Formatter(pattern, datefmt=os.environ.get("MOTION_SPEC_LOG_DATEFMT") or None))
+        handler.addFilter(LevelNameFilter(labels))
+        log.addHandler(handler)
+        log.setLevel(logging.INFO)
+        log.propagate = False
     output_dir = Path(output_path) if output_path else Path(model._tx_filename).parent
     dataset_format = DatasetFormat(kwargs.get("format", DatasetFormat.JSON_LD))
     generate(
@@ -116,7 +80,30 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     started = datetime.now(UTC)
     dataset, context = build_dataset(model)
     path.parent.mkdir(parents=True, exist_ok=True)
-    manifest = build_manifest(dataset.default_graph)
+    # The app manifest checks the model against the shapes of every vocabulary it uses, and
+    # nothing else.
+    terms = {term for triple in dataset.default_graph for term in triple if isinstance(term, URIRef)}
+    shapes = {
+        shape
+        for namespace, files in SHAPES.items()
+        if any(term in namespace for term in terms)
+        for shape in files
+    }
+    # Metamodel prefixes resolve through rdf-utils, so the manifest carries no machine paths.
+    manifest = {
+        "@context": {
+            "@version": 1.1,
+            "app": "https://comp-rob2b.github.io/metamodels/application/",
+            "constraints": {
+                "@id": "app:constraints",
+                "@type": "@id",
+                "@container": "@set",
+                "@context": {"@base": "https://comp-rob2b.github.io/metamodels/"},
+            },
+        },
+        "@id": "https://secorolab.github.io/models/generated/",
+        "@graph": [{"constraints": list(shapes)}],
+    }
     document = Dataset(default_union=True)
     document.parse(data=json.dumps(manifest), format="json-ld")
     model_name = URIRef(uuid4().urn)

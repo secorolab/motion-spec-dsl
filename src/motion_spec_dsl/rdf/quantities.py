@@ -406,6 +406,8 @@ def emit_pose_parts(
     """A stated pose's position and orientation coordinates, their relations, and their views."""
     position_node = URIRef(f"{quantity.uri}.position")
     orientation_node = URIRef(f"{quantity.uri}.orientation")
+    em.pose_parts[(node, "position")] = position_node
+    em.pose_parts[(node, "orientation")] = orientation_node
     em.graph.add((position_node, RDF.type, QUDT_SCHEMA.Quantity))
     em.graph.add((position_node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
     em.graph.add((position_node, QUDT_SCHEMA.unit, QUDT_UNIT.M))
@@ -447,297 +449,6 @@ def emit_pose_parts(
     return position_node, orientation_node
 
 
-def emit_config_pose_quantity(em: Emission, node: URIRef, quantity: ContextQuantity) -> None:
-    """A pose the deployment's config file states: a literal pose's relation and views, minus values.
-
-    Its frames are those of the quantity it is stated for, and its key in the file rides on
-    schema:identifier. The file is read once, so the declaration must be a shared one.
-    """
-    em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
-    em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
-    em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
-    em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS["m"].iri))
-    em.graph.add((node, PROV.wasDerivedFrom, em.config_resource))
-    em.graph.add((node, SDO.identifier, Literal(quantity.value.key)))
-    pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
-    emit_pose_parts(em, node, quantity, pose_relation, None)
-
-
-def emit_pose_value_quantity(
-    em: Emission, node: URIRef, quantity: ContextQuantity, constraints: list, world_qtys: dict
-) -> None:
-    """A literal pose: its relation and coordinate, its parts by map:View, and each part's values.
-
-    A pose stating no frames takes those `pose_frame_source` finds; validation ensures there are some.
-    """
-    value = quantity.value
-    position, orientation = value.position, value.orientation
-    em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
-    em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
-    em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[position.unit or "m"].iri))
-    angle_unit = orientation.euler.unit if orientation.euler is not None else "rad"
-    em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[angle_unit].iri))
-    pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
-    if pose_relation is None:
-        frames = pose_frame_source(quantity, constraints, world_qtys)
-        frame_nodes = tuple(owned_uri(em, name, frames[1]) for name in frames[0])
-        em.frame_coords[node] = frame_nodes
-        pose_relation = emit_geom_relation(
-            em, node, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
-        )
-    position_node, orientation_node = emit_pose_parts(em, node, quantity, pose_relation, orientation)
-    # A part stated by reference takes its value from the referenced part, as a scalar does.
-    for part, ref, part_node in (
-        ("position", position.ref, position_node),
-        ("orientation", orientation.ref if orientation.relative is None else None, orientation_node),
-    ):
-        if ref is not None:
-            em.graph.add((part_node, CSTR["reference-value"], emit_context_ref_node(em, ref, quantity, part)))
-    if position.ref is None:
-        emit_coordinate_components(
-            em,
-            position_node,
-            node,
-            position.coords,
-            ["x", "y", "z"],
-            QuantityType.Distance,
-            MAP_EXT.position,
-            position.unit,
-            quantity,
-            f"{quantity.uri}.position",
-        )
-    if orientation.relative is not None:
-        emit_relative_orientation(em, orientation_node, orientation.relative, quantity)
-    elif orientation.ref is not None:
-        return
-    elif orientation.quat is not None:
-        emit_coordinate_components(
-            em,
-            orientation_node,
-            node,
-            orientation.quat.xyzw,
-            ["x", "y", "z", "w"],
-            QuantityType.Dimensionless,
-            MAP_EXT.orientation,
-            None,
-            quantity,
-            f"{quantity.uri}.orientation",
-        )
-    elif orientation.direction_cosine is not None:
-        cosine = orientation.direction_cosine
-        for coords, predicate in zip(
-            (cosine.x_axis, cosine.y_axis, cosine.z_axis), _DIRECTION_COSINE_PREDICATES
-        ):
-            add_literal_list_once(em, orientation_node, predicate, tuple(float(e.value) for e in coords.values))
-    else:
-        euler = orientation.euler
-        symbolic = any(element.ref is not None for element in euler.angles.values)
-        emit_coordinate_components(
-            em,
-            orientation_node,
-            node,
-            euler.angles,
-            list(euler.axes) if symbolic else ["alpha", "beta", "gamma"],
-            QuantityType.Angle,
-            MAP_EXT.orientation,
-            euler.unit,
-            quantity,
-            f"{quantity.uri}.orientation",
-        )
-
-
-def emit_relative_orientation(em: Emission, orientation_node: URIRef, relative, quantity) -> None:
-    """An orientation composed from a base and a delta by `geom-op-ext:ComposeOrientation`.
-
-    The base is never decomposed. The delta's basis decides the order: intrinsic Euler angles turn
-    in the base's body frame (base * delta), extrinsic ones in its reference basis (delta * base).
-    """
-    base = relative.base.quantity
-    base_node = URIRef((base.ref if isinstance(base, ContextQuantityAlias) else base).uri)
-    of_frame, _wrt_frame, base_as_seen_by = pose_frame_names(base)
-    of_frame_node = owned_uri(em, of_frame, base)
-    base_as_seen_by_node = owned_uri(em, base_as_seen_by, base)
-    # Bound to the pose itself: the backend reads the composed rotation off the frame.
-    em.graph.add((orientation_node, GEOM_REL.of, of_frame_node))
-    em.graph.add((orientation_node, GEOM_COORD["as-seen-by"], base_as_seen_by_node))
-    if relative.frame is not None:
-        delta_basis = owned_uri(em, str(relative.frame.uri), quantity)
-    elif relative.euler.extrinsic:
-        delta_basis = base_as_seen_by_node
-    else:
-        delta_basis = of_frame_node
-    delta_node = URIRef(f"{quantity.uri}.orientation-delta")
-    em.graph.add((delta_node, RDF.type, QUDT_SCHEMA.Quantity))
-    emit_orientation_type(em, delta_node, relative)
-    in1, in2 = (base_node, delta_node) if delta_basis == of_frame_node else (delta_node, base_node)
-    composition = URIRef(f"{quantity.uri}.orientation-composition")
-    em.graph.add((composition, RDF.type, GEOM_OP_EXT.ComposeOrientation))
-    em.graph.add((composition, GEOM_OP.in1, in1))
-    em.graph.add((composition, GEOM_OP.in2, in2))
-    em.graph.add((composition, GEOM_OP.composite, orientation_node))
-    if relative.direction_cosine is not None:
-        cosine = relative.direction_cosine
-        for coords, predicate in zip(
-            (cosine.x_axis, cosine.y_axis, cosine.z_axis), _DIRECTION_COSINE_PREDICATES
-        ):
-            add_literal_list_once(em, delta_node, predicate, tuple(float(e.value) for e in coords.values))
-        return
-    if relative.quat is not None:
-        coords, labels, unit = relative.quat.xyzw, ("x", "y", "z", "w"), None
-    else:
-        coords, labels, unit = relative.euler.angles, ("alpha", "beta", "gamma"), relative.euler.unit
-    if unit is not None:
-        em.graph.remove((delta_node, QUDT_SCHEMA.unit, None))
-        em.graph.add((delta_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
-    for label, element in zip(labels, coords.values):
-        em.graph.add(
-            (delta_node, _COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
-        )
-
-
-def emit_two_subspace_coordinate(em: Emission, node: URIRef, quantity: ContextQuantity) -> None:
-    """A literal twist or wrench: its two named subspace vectors, each in its own unit."""
-    value = quantity.value
-    if isinstance(value, VelocityTwistCoordinate):
-        subspaces = (
-            ("angular-velocity", value.angular, value.angular_unit, GEOM_COORD["angular-velocity"], QuantityType.AngularVelocity),
-            ("linear-velocity", value.linear, value.linear_unit, GEOM_COORD["linear-velocity"], QuantityType.LinearVelocity),
-        )
-    elif isinstance(value, AccelerationTwistCoordinate):
-        subspaces = (
-            ("angular-acceleration", value.angular, value.angular_unit, GEOM_COORD["angular-acceleration"], QuantityType.AngularAcceleration),
-            ("linear-acceleration", value.linear, value.linear_unit, GEOM_COORD["linear-acceleration"], QuantityType.LinearAcceleration),
-        )
-    else:
-        subspaces = (
-            ("torque", value.torque, value.torque_unit, RBDYN_COORD.torque, QuantityType.Torque),
-            ("force", value.force, value.force_unit, RBDYN_COORD.force, QuantityType.Force),
-        )
-    # The container's unit pair says which scale its subspace numbers are on.
-    em.graph.remove((node, QUDT_SCHEMA.unit, None))
-    for _label, _coords, unit, _predicate, _kind in subspaces:
-        em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
-    for label, coords, unit, predicate, kind in subspaces:
-        if isinstance(value, WrenchCoordinate) and all(element.ref is None for element in coords.values):
-            add_literal_list_once(em, node, predicate, tuple(float(e.value) for e in coords.values))
-            continue
-        container = node
-        if not isinstance(value, WrenchCoordinate):
-            container = URIRef(f"{quantity.uri}.{label}")
-            em.graph.add((container, RDF.type, QUDT_SCHEMA.Quantity))
-            em.graph.add((container, RDF.type, GEOM_COORD.VectorXYZ))
-            emit_quantity_kind(em, container, QUDT_KIND_BY_QUANTITY_TYPE[kind])
-            em.graph.add((container, QUDT_SCHEMA.unit, SCALAR_UNIT.get(kind, QUDT_UNIT.UNITLESS)))
-            em.graph.add((node, predicate, container))
-        emit_coordinate_components(
-            em, container, node, coords, ["x", "y", "z"], kind, MAP[label], unit, quantity, f"{quantity.uri}.{label}"
-        )
-
-
-def emit_direction_quantity(em: Emission, node: URIRef, quantity: ContextQuantity, world_qtys: dict) -> None:
-    """A direction: a unit vector in its as-seen-by frame, literal or computed from a pose each cycle."""
-    as_seen_by_name = geo_prop(quantity.props, "as-seen-by") or geo_prop(quantity.props, "wrt")
-    as_seen_by = owned_uri(em, as_seen_by_name, quantity)
-    em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
-    # A direction is itself the structural unit vector a line or plane names.
-    em.graph.add((node, RDF.type, GEOM_ENT.UnitVector))
-    value = quantity.value
-    if not isinstance(value, DirectionBetween):
-        vector = tuple(float(e.value) for e in value.coords.values) if isinstance(value, VectorXYZ) else None
-        emit_direction_coordinate(em, node, as_seen_by, vector)
-        return
-    emit_direction_coordinate(em, node, as_seen_by)
-    # The pose relating the two frames is the model's to declare: normalizing its translation
-    # is the direction.
-    pose = existing_world_pose(world_qtys, str(value.to_frame.uri), str(value.from_frame.uri))
-    op_node = declared_uri("compute-direction", quantity)
-    em.graph.add((op_node, RDF.type, GEOM_OP.PoseToDirection))
-    em.graph.add((op_node, GEOM_OP.pose, URIRef(pose.uri)))
-    em.graph.add((op_node, GEOM_OP.direction, node))
-
-
-def emit_structural_primitive(em: Emission, node: URIRef, quantity: ContextQuantity) -> None:
-    """A line or plane: its `of` frame's origin and the unit vector its direction quantity carries."""
-    is_plane = quantity.type == QuantityType.Plane
-    vector_name = geo_prop(quantity.props, GeometricPropKey.Normal if is_plane else GeometricPropKey.Along)
-    vector_node = owned_uri(em, vector_name, quantity)
-    em.graph.add((vector_node, RDF.type, GEOM_ENT.UnitVector))
-    em.graph.add((node, RDF.type, GEOM_EXT.Plane if is_plane else GEOM_EXT.Line))
-    frame = owned_uri(em, geo_prop(quantity.props, GeometricPropKey.Of), quantity)
-    em.graph.add((node, URI_GEOM_PRED_ORIGIN, frame_origin(em, frame)))
-    em.graph.add((node, GEOM_EXT.normal if is_plane else GEOM_EXT.direction, vector_node))
-
-
-def emit_path_quantity(em: Emission, quantity: ContextQuantity) -> None:
-    """A path's geometry and the setpoint its evaluator produces; traversal is the driver's."""
-    value = quantity.value
-    if value.lerp is not None:
-        path_type = GEOM_PATH.LinearPath
-        inputs = [("start", GEOM_PATH.start, value.lerp.start), ("goal", GEOM_PATH.goal, value.lerp.goal)]
-        start = value.lerp.start.quantity
-        # Start and goal share their kind.
-        value_kind = QUDT_KIND_BY_QUANTITY_TYPE.get(start.type) if start is not None else None
-    elif value.circle is not None:
-        path_type, value_kind = GEOM_PATH.Circle, URI_GEOM_TYPE_POSE
-        inputs = [
-            ("start", GEOM_PATH.start, value.circle.start),
-            ("center", GEOM_PATH.center, value.circle.center),
-            ("plane-normal", GEOM_PATH["plane-normal"], value.circle.plane_normal),
-        ]
-    elif value.arc is not None:
-        path_type, value_kind = GEOM_PATH.Arc, URI_GEOM_TYPE_POSE
-        inputs = [
-            ("start", GEOM_PATH.start, value.arc.start),
-            ("end", GEOM_PATH.end, value.arc.end),
-            ("amplitude", GEOM_PATH.amplitude, value.arc.amplitude),
-            ("plane-normal", GEOM_PATH["plane-normal"], value.arc.plane_normal),
-        ]
-    elif value.helix is not None:
-        path_type, value_kind = GEOM_PATH.Helix, URI_GEOM_TYPE_POSE
-        inputs = [
-            ("start", GEOM_PATH.start, value.helix.start),
-            ("center", GEOM_PATH.center, value.helix.center),
-            ("axis", GEOM_PATH.axis, value.helix.axis),
-            ("pitch", GEOM_PATH.pitch, value.helix.pitch),
-            ("revolutions", GEOM_PATH.revolutions, value.helix.revolutions),
-        ]
-    else:
-        path_type, value_kind = GEOM_PATH.Figure8, URI_GEOM_TYPE_POSE
-        inputs = [
-            ("anchor", GEOM_PATH.anchor, value.figure8.anchor),
-            ("radius", GEOM_PATH.radius, value.figure8.radius),
-            ("plane-normal", GEOM_PATH["plane-normal"], value.figure8.plane_normal),
-        ]
-    reference = URIRef(f"{quantity.uri}/reference")
-    em.graph.add((reference, RDF.type, QUDT_SCHEMA.Quantity))
-    if value_kind is not None and value_kind != URI_GEOM_TYPE_POSE:
-        em.graph.add((reference, QUDT_SCHEMA.hasQuantityKind, value_kind))
-    if value_kind == URI_GEOM_TYPE_POSE:
-        em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
-        em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
-        pose_relation = emit_declared_pose_frame_metadata(em, reference, quantity)
-        if pose_relation is None:
-            # The one frame tuple the path's pose endpoints share.
-            endpoint, frames = next(
-                (endpoint, frames)
-                for endpoint in path_pose_endpoints(quantity)
-                if (frames := pose_frame_names(endpoint)) is not None
-            )
-            frame_nodes = tuple(owned_uri(em, name, endpoint) for name in frames)
-            em.frame_coords[reference] = frame_nodes
-            pose_relation = emit_geom_relation(
-                em, reference, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
-            )
-        emit_combined_pose_coordinate(em, reference, pose_relation)
-    path_node = path_geometry_node(quantity)
-    em.graph.add((path_node, RDF.type, GEOM_PATH.Path))
-    em.graph.add((path_node, RDF.type, path_type))
-    for suffix, predicate, ref in inputs:
-        em.graph.add((path_node, predicate, emit_context_ref_node(em, ref, quantity, suffix)))
-    if value.figure8 is not None:
-        em.graph.add((path_node, GEOM_PATH.form, GEOM_PATH[value.figure8.form]))
-
-
 def emit_context_quantities(
     em: Emission, context_quantities: dict[str, ContextQuantity], constraints: list, world_qtys: dict
 ) -> None:
@@ -746,13 +457,101 @@ def emit_context_quantities(
         node = URIRef(quantity.uri)
         value = quantity.value
         if quantity.type == ReferenceGeneratorType.Path:
-            emit_path_quantity(em, quantity)
+            if value.lerp is not None:
+                path_type = GEOM_PATH.LinearPath
+                inputs = [("start", GEOM_PATH.start, value.lerp.start), ("goal", GEOM_PATH.goal, value.lerp.goal)]
+                start = value.lerp.start.quantity
+                # Start and goal share their kind.
+                value_kind = QUDT_KIND_BY_QUANTITY_TYPE.get(start.type) if start is not None else None
+            elif value.circle is not None:
+                path_type, value_kind = GEOM_PATH.Circle, URI_GEOM_TYPE_POSE
+                inputs = [
+                    ("start", GEOM_PATH.start, value.circle.start),
+                    ("center", GEOM_PATH.center, value.circle.center),
+                    ("plane-normal", GEOM_PATH["plane-normal"], value.circle.plane_normal),
+                ]
+            elif value.arc is not None:
+                path_type, value_kind = GEOM_PATH.Arc, URI_GEOM_TYPE_POSE
+                inputs = [
+                    ("start", GEOM_PATH.start, value.arc.start),
+                    ("end", GEOM_PATH.end, value.arc.end),
+                    ("amplitude", GEOM_PATH.amplitude, value.arc.amplitude),
+                    ("plane-normal", GEOM_PATH["plane-normal"], value.arc.plane_normal),
+                ]
+            elif value.helix is not None:
+                path_type, value_kind = GEOM_PATH.Helix, URI_GEOM_TYPE_POSE
+                inputs = [
+                    ("start", GEOM_PATH.start, value.helix.start),
+                    ("center", GEOM_PATH.center, value.helix.center),
+                    ("axis", GEOM_PATH.axis, value.helix.axis),
+                    ("pitch", GEOM_PATH.pitch, value.helix.pitch),
+                    ("revolutions", GEOM_PATH.revolutions, value.helix.revolutions),
+                ]
+            else:
+                path_type, value_kind = GEOM_PATH.Figure8, URI_GEOM_TYPE_POSE
+                inputs = [
+                    ("anchor", GEOM_PATH.anchor, value.figure8.anchor),
+                    ("radius", GEOM_PATH.radius, value.figure8.radius),
+                    ("plane-normal", GEOM_PATH["plane-normal"], value.figure8.plane_normal),
+                ]
+            reference = URIRef(f"{quantity.uri}/reference")
+            em.path_references[quantity] = reference
+            em.graph.add((reference, RDF.type, QUDT_SCHEMA.Quantity))
+            if value_kind is not None and value_kind != URI_GEOM_TYPE_POSE:
+                em.graph.add((reference, QUDT_SCHEMA.hasQuantityKind, value_kind))
+            if value_kind == URI_GEOM_TYPE_POSE:
+                em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
+                em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
+                pose_relation = emit_declared_pose_frame_metadata(em, reference, quantity)
+                if pose_relation is None:
+                    # The one frame tuple the path's pose endpoints share.
+                    endpoint, frames = next(
+                        (endpoint, frames)
+                        for endpoint in path_pose_endpoints(quantity)
+                        if (frames := pose_frame_names(endpoint)) is not None
+                    )
+                    frame_nodes = tuple(owned_uri(em, name, endpoint) for name in frames)
+                    em.frame_coords[reference] = frame_nodes
+                    pose_relation = emit_geom_relation(
+                        em, reference, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
+                    )
+                emit_combined_pose_coordinate(em, reference, pose_relation)
+            path_node = path_geometry_node(quantity)
+            em.graph.add((path_node, RDF.type, GEOM_PATH.Path))
+            em.graph.add((path_node, RDF.type, path_type))
+            for suffix, predicate, ref in inputs:
+                em.graph.add((path_node, predicate, emit_context_ref_node(em, ref, quantity, suffix)))
+            if value.figure8 is not None:
+                em.graph.add((path_node, GEOM_PATH.form, GEOM_PATH[value.figure8.form]))
             continue
         if quantity.type == QuantityType.Direction:
-            emit_direction_quantity(em, node, quantity, world_qtys)
+            as_seen_by_name = geo_prop(quantity.props, "as-seen-by") or geo_prop(quantity.props, "wrt")
+            as_seen_by = owned_uri(em, as_seen_by_name, quantity)
+            em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
+            # A direction is itself the structural unit vector a line or plane names.
+            em.graph.add((node, RDF.type, GEOM_ENT.UnitVector))
+            if not isinstance(value, DirectionBetween):
+                vector = tuple(float(e.value) for e in value.coords.values) if isinstance(value, VectorXYZ) else None
+                emit_direction_coordinate(em, node, as_seen_by, vector)
+                continue
+            emit_direction_coordinate(em, node, as_seen_by)
+            # The pose relating the two frames is the model's to declare: normalizing its translation
+            # is the direction.
+            pose = existing_world_pose(world_qtys, str(value.to_frame.uri), str(value.from_frame.uri))
+            op_node = declared_uri("compute-direction", quantity)
+            em.graph.add((op_node, RDF.type, GEOM_OP.PoseToDirection))
+            em.graph.add((op_node, GEOM_OP.pose, URIRef(pose.uri)))
+            em.graph.add((op_node, GEOM_OP.direction, node))
             continue
         if quantity.type in (QuantityType.Line, QuantityType.Plane):
-            emit_structural_primitive(em, node, quantity)
+            is_plane = quantity.type == QuantityType.Plane
+            vector_name = geo_prop(quantity.props, GeometricPropKey.Normal if is_plane else GeometricPropKey.Along)
+            vector_node = owned_uri(em, vector_name, quantity)
+            em.graph.add((vector_node, RDF.type, GEOM_ENT.UnitVector))
+            em.graph.add((node, RDF.type, GEOM_EXT.Plane if is_plane else GEOM_EXT.Line))
+            frame = owned_uri(em, geo_prop(quantity.props, GeometricPropKey.Of), quantity)
+            em.graph.add((node, URI_GEOM_PRED_ORIGIN, frame_origin(em, frame)))
+            em.graph.add((node, GEOM_EXT.normal if is_plane else GEOM_EXT.direction, vector_node))
             continue
         # A profile's or an admittance's op is emitted where a constraint binds it.
         if quantity.type in (ReferenceGeneratorType.VelocityProfile, ReferenceGeneratorType.Admittance):
@@ -777,10 +576,135 @@ def emit_context_quantities(
             emit_duration_measure(em, node, value)
             continue
         if isinstance(value, ConfigValue):
-            emit_config_pose_quantity(em, node, quantity)
+            # Stated in the deployment's config file under its schema:identifier key; the file is
+            # read once, so the declaration must be a shared one.
+            em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
+            em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
+            em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
+            em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS["m"].iri))
+            em.graph.add((node, PROV.wasDerivedFrom, em.config_resource))
+            em.graph.add((node, SDO.identifier, Literal(value.key)))
+            pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
+            emit_pose_parts(em, node, quantity, pose_relation, None)
             continue
         if isinstance(value, PoseCoordinate):
-            emit_pose_value_quantity(em, node, quantity, constraints, world_qtys)
+            position, orientation = value.position, value.orientation
+            em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
+            em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
+            em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[position.unit or "m"].iri))
+            angle_unit = orientation.euler.unit if orientation.euler is not None else "rad"
+            em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[angle_unit].iri))
+            pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
+            # A pose stating no frames takes those `pose_frame_source` finds; validation ensures there are some.
+            if pose_relation is None:
+                frames = pose_frame_source(quantity, constraints, world_qtys)
+                frame_nodes = tuple(owned_uri(em, name, frames[1]) for name in frames[0])
+                em.frame_coords[node] = frame_nodes
+                pose_relation = emit_geom_relation(
+                    em, node, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
+                )
+            position_node, orientation_node = emit_pose_parts(em, node, quantity, pose_relation, orientation)
+            # A part stated by reference takes its value from the referenced part, as a scalar does.
+            for part, ref, part_node in (
+                ("position", position.ref, position_node),
+                ("orientation", orientation.ref if orientation.relative is None else None, orientation_node),
+            ):
+                if ref is not None:
+                    em.graph.add((part_node, CSTR["reference-value"], emit_context_ref_node(em, ref, quantity, part)))
+            if position.ref is None:
+                emit_coordinate_components(
+                    em,
+                    position_node,
+                    node,
+                    position.coords,
+                    ["x", "y", "z"],
+                    QuantityType.Distance,
+                    MAP_EXT.position,
+                    position.unit,
+                    quantity,
+                    position_node,
+                )
+            if orientation.relative is not None:
+                relative = orientation.relative
+                base = relative.base.quantity
+                base_node = URIRef((base.ref if isinstance(base, ContextQuantityAlias) else base).uri)
+                of_frame, _wrt_frame, base_as_seen_by = pose_frame_names(base)
+                of_frame_node = owned_uri(em, of_frame, base)
+                base_as_seen_by_node = owned_uri(em, base_as_seen_by, base)
+                # Bound to the pose itself: the backend reads the composed rotation off the frame.
+                em.graph.add((orientation_node, GEOM_REL.of, of_frame_node))
+                em.graph.add((orientation_node, GEOM_COORD["as-seen-by"], base_as_seen_by_node))
+                if relative.frame is not None:
+                    delta_basis = owned_uri(em, str(relative.frame.uri), quantity)
+                elif relative.euler.extrinsic:
+                    delta_basis = base_as_seen_by_node
+                else:
+                    delta_basis = of_frame_node
+                delta_node = URIRef(f"{quantity.uri}.orientation-delta")
+                em.graph.add((delta_node, RDF.type, QUDT_SCHEMA.Quantity))
+                emit_orientation_type(em, delta_node, relative)
+                # The base is never decomposed. The delta's basis decides the order: intrinsic Euler
+                # angles turn in the base's body frame (base * delta), extrinsic ones in its reference
+                # basis (delta * base).
+                in1, in2 = (base_node, delta_node) if delta_basis == of_frame_node else (delta_node, base_node)
+                composition = URIRef(f"{quantity.uri}.orientation-composition")
+                em.graph.add((composition, RDF.type, GEOM_OP_EXT.ComposeOrientation))
+                em.graph.add((composition, GEOM_OP.in1, in1))
+                em.graph.add((composition, GEOM_OP.in2, in2))
+                em.graph.add((composition, GEOM_OP.composite, orientation_node))
+                if relative.direction_cosine is not None:
+                    cosine = relative.direction_cosine
+                    for coords, predicate in zip(
+                        (cosine.x_axis, cosine.y_axis, cosine.z_axis), _DIRECTION_COSINE_PREDICATES
+                    ):
+                        add_literal_list_once(em, delta_node, predicate, tuple(float(e.value) for e in coords.values))
+                else:
+                    if relative.quat is not None:
+                        coords, labels, unit = relative.quat.xyzw, ("x", "y", "z", "w"), None
+                    else:
+                        coords, labels, unit = relative.euler.angles, ("alpha", "beta", "gamma"), relative.euler.unit
+                    if unit is not None:
+                        em.graph.remove((delta_node, QUDT_SCHEMA.unit, None))
+                        em.graph.add((delta_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
+                    for label, element in zip(labels, coords.values):
+                        em.graph.add(
+                            (delta_node, _COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
+                        )
+            elif orientation.ref is None:
+                if orientation.quat is not None:
+                    emit_coordinate_components(
+                        em,
+                        orientation_node,
+                        node,
+                        orientation.quat.xyzw,
+                        ["x", "y", "z", "w"],
+                        QuantityType.Dimensionless,
+                        MAP_EXT.orientation,
+                        None,
+                        quantity,
+                        orientation_node,
+                    )
+                elif orientation.direction_cosine is not None:
+                    cosine = orientation.direction_cosine
+                    for coords, predicate in zip(
+                        (cosine.x_axis, cosine.y_axis, cosine.z_axis), _DIRECTION_COSINE_PREDICATES
+                    ):
+                        add_literal_list_once(em, orientation_node, predicate, tuple(float(e.value) for e in coords.values))
+                else:
+                    euler = orientation.euler
+                    symbolic = any(element.ref is not None for element in euler.angles.values)
+                    emit_coordinate_components(
+                        em,
+                        orientation_node,
+                        node,
+                        euler.angles,
+                        list(euler.axes) if symbolic else ["alpha", "beta", "gamma"],
+                        QuantityType.Angle,
+                        MAP_EXT.orientation,
+                        euler.unit,
+                        quantity,
+                        orientation_node,
+                    )
             continue
         kind_unit = SCALAR_UNIT.get(quantity.type, QUDT_UNIT.UNITLESS)
         em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
@@ -836,7 +760,40 @@ def emit_context_quantities(
                 emit_snapshot_geometry_metadata(em, node, quantity)
             continue
         if isinstance(value, (VelocityTwistCoordinate, AccelerationTwistCoordinate, WrenchCoordinate)):
-            emit_two_subspace_coordinate(em, node, quantity)
+            if isinstance(value, VelocityTwistCoordinate):
+                subspaces = (
+                    ("angular-velocity", value.angular, value.angular_unit, GEOM_COORD["angular-velocity"], QuantityType.AngularVelocity),
+                    ("linear-velocity", value.linear, value.linear_unit, GEOM_COORD["linear-velocity"], QuantityType.LinearVelocity),
+                )
+            elif isinstance(value, AccelerationTwistCoordinate):
+                subspaces = (
+                    ("angular-acceleration", value.angular, value.angular_unit, GEOM_COORD["angular-acceleration"], QuantityType.AngularAcceleration),
+                    ("linear-acceleration", value.linear, value.linear_unit, GEOM_COORD["linear-acceleration"], QuantityType.LinearAcceleration),
+                )
+            else:
+                subspaces = (
+                    ("torque", value.torque, value.torque_unit, RBDYN_COORD.torque, QuantityType.Torque),
+                    ("force", value.force, value.force_unit, RBDYN_COORD.force, QuantityType.Force),
+                )
+            # The container's unit pair says which scale its subspace numbers are on.
+            em.graph.remove((node, QUDT_SCHEMA.unit, None))
+            for _label, _coords, unit, _predicate, _kind in subspaces:
+                em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
+            for label, coords, unit, predicate, kind in subspaces:
+                if isinstance(value, WrenchCoordinate) and all(element.ref is None for element in coords.values):
+                    add_literal_list_once(em, node, predicate, tuple(float(e.value) for e in coords.values))
+                    continue
+                container = node
+                if not isinstance(value, WrenchCoordinate):
+                    container = URIRef(f"{quantity.uri}.{label}")
+                    em.graph.add((container, RDF.type, QUDT_SCHEMA.Quantity))
+                    em.graph.add((container, RDF.type, GEOM_COORD.VectorXYZ))
+                    emit_quantity_kind(em, container, QUDT_KIND_BY_QUANTITY_TYPE[kind])
+                    em.graph.add((container, QUDT_SCHEMA.unit, SCALAR_UNIT.get(kind, QUDT_UNIT.UNITLESS)))
+                    em.graph.add((node, predicate, container))
+                emit_coordinate_components(
+                    em, container, node, coords, ["x", "y", "z"], kind, MAP[label], unit, quantity, f"{quantity.uri}.{label}"
+                )
             continue
         # A scalar the run computes: its ops are emitted when something first asks for it.
         if isinstance(value, DerivedScalarValue):

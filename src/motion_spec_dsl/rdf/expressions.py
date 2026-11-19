@@ -111,6 +111,7 @@ def emit_op_tree(
             operand_nodes.append(emit_expr_leaf(em, operand, owner, f"expr-{child_path}"))
             continue
         operand_out = URIRef(f"{stem}-{operand.op}-{child_path}-out")
+        em.operand_outputs[(stem, child_path)] = operand_out
         emit_op_tree(em, operand, owner, stem, operand_out, child_path)
         qty_type = infer(operand)
         em.graph.add((operand_out, RDF.type, QUDT_SCHEMA.Quantity))
@@ -154,6 +155,7 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     else:
         view_type, view_subspace = _COMPOSITE_PART_VIEWS[(quantity.type, subspace)]
     suffix = ".".join(part for part in (subspace, axis) if part is not None)
+    node = URIRef(f"{quantity.uri}.{suffix}")
     position = quantity.value.position if isinstance(quantity.value, PoseCoordinate) else None
     if (
         pose_part
@@ -167,8 +169,7 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
         element = dict(zip(("x", "y", "z"), position.coords.values))[axis]
         if element.ref is not None:
             return emit_context_ref_node(em, element.ref, quantity, axis)
-        return URIRef(f"{quantity.uri}.{suffix}")
-    node = URIRef(f"{quantity.uri}.{suffix}")
+        return node
     path = quantity.type == ReferenceGeneratorType.Path
     super_node = URIRef(f"{quantity.uri}/reference") if path else URIRef(quantity.uri)
     view_target = node
@@ -176,7 +177,7 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     if pose_part and axis is None:
         # A pose stated coordinate-wise owns its parts; a snapshot or reference borrows its source's.
         owns_parts = isinstance(quantity.value, (PoseCoordinate, ConfigValue))
-        component_coord = URIRef(f"{quantity.uri}.{subspace}") if owns_parts else super_node
+        component_coord = em.pose_parts[(URIRef(quantity.uri), subspace)] if owns_parts else super_node
         if (component_coord, subspace) in em.component_views:
             return em.component_views[(component_coord, subspace)]
         view_target = em.component_relations[(component_coord, subspace)]
@@ -217,7 +218,17 @@ def emit_context_ref_node(
         )
     # An expression leaf takes this path too, and has no expression of its own.
     if isinstance(ref, ContextRef) and ref.expr is not None:
-        return emit_inline_expr(em, ref.expr, owner, suffix)
+        # A parenthesized expression in a reference slot is a quantity the consuming declaration owns.
+        tree = op_tree(ref.expr)
+        if not isinstance(tree, QOpNode):
+            return emit_expr_leaf(em, tree, owner, suffix)
+        inferred = infer(tree)
+        root = owned_uri(em, suffix, owner)
+        emit_op_tree(em, tree, owner, root, root)
+        em.graph.add((root, RDF.type, QUDT_SCHEMA.Quantity))
+        emit_quantity_kind(em, root, QUDT_KIND_BY_QUANTITY_TYPE[inferred])
+        em.graph.add((root, QUDT_SCHEMA.unit, SCALAR_UNIT.get(inferred, QUDT_UNIT.UNITLESS)))
+        return root
     quantity = ref.quantity
     if not isinstance(quantity, ContextQuantity):
         return owned_uri(em, quantity.name, owner)
@@ -235,21 +246,7 @@ def emit_context_ref_node(
     return URIRef(quantity.uri)
 
 
-def emit_inline_expr(em: Emission, expr: Any, owner: Any, suffix: str) -> URIRef:
-    """A parenthesized expression in a reference slot: a quantity the consuming declaration owns."""
-    tree = op_tree(expr)
-    if not isinstance(tree, QOpNode):
-        return emit_expr_leaf(em, tree, owner, suffix)
-    inferred = infer(tree)
-    root = owned_uri(em, suffix, owner)
-    emit_op_tree(em, tree, owner, root, root)
-    em.graph.add((root, RDF.type, QUDT_SCHEMA.Quantity))
-    emit_quantity_kind(em, root, QUDT_KIND_BY_QUANTITY_TYPE[inferred])
-    em.graph.add((root, QUDT_SCHEMA.unit, SCALAR_UNIT.get(inferred, QUDT_UNIT.UNITLESS)))
-    return root
-
-
-def _vector_op(em: Emission, op_type: URIRef, inputs: list, out: URIRef) -> URIRef:
+def vector_op(em: Emission, op_type: URIRef, inputs: list, out: URIRef) -> URIRef:
     """OUT as the result of one ALGO operator over INPUTS, a direction in the frame of the first
     direction among them."""
     frame = next(
@@ -264,7 +261,7 @@ def _vector_op(em: Emission, op_type: URIRef, inputs: list, out: URIRef) -> URIR
     return out
 
 
-def _gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, owner: Any, world_qtys: dict):
+def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, owner: Any, world_qtys: dict):
     """NODE's gradient, or for PART `moment` its angular companion, emitted under STEM; None where
     the motion does not move NODE."""
     name = URIRef(f"{stem}-{part}-{path or 'root'}")
@@ -291,12 +288,11 @@ def _gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, 
         return term
     operand_paths = [f"{path}-{index}" if path else str(index) for index in range(len(node.operands))]
     gradients = [
-        _gradient_term(em, operand, part, stem, operand_path, owner, world_qtys)
+        gradient_term(em, operand, part, stem, operand_path, owner, world_qtys)
         for operand, operand_path in zip(node.operands, operand_paths)
     ]
-    # The value each operand computes into, named as `emit_op_tree` names it.
     values = [
-        URIRef(f"{stem}-{operand.op}-{operand_path}-out")
+        em.operand_outputs[(stem, operand_path)]
         if isinstance(operand, QOpNode)
         else emit_expr_leaf(em, operand, owner, f"expr-{operand_path}")
         for operand, operand_path in zip(node.operands, operand_paths)
@@ -304,7 +300,7 @@ def _gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, 
     if node.op == "multiply":
         # The product rule: each moved factor's gradient, scaled by every other factor.
         terms = [
-            _vector_op(
+            vector_op(
                 em,
                 ALGO_EXT.Multiplication,
                 [(ALGO_EXT["in"], other) for other in values[:index] + values[index + 1 :]]
@@ -317,7 +313,7 @@ def _gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, 
     elif node.op == "divide" and gradients[0] is not None:
         # Validation keeps a moved term out of the divisor.
         terms = [
-            _vector_op(
+            vector_op(
                 em,
                 ALGO_EXT.Division,
                 [(ALGO_EXT.dividend, gradients[0]), (ALGO_EXT.divisor, values[1])],
@@ -332,7 +328,7 @@ def _gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, 
             QUDT_KIND_BY_QUANTITY_TYPE[QuantityType.Dimensionless],
             QUDT_UNIT.UNITLESS,
         )
-        negated = _vector_op(
+        negated = vector_op(
             em,
             ALGO_EXT.Multiplication,
             [(ALGO_EXT["in"], minus_one), (ALGO_EXT["in"], gradients[1])],
@@ -343,7 +339,7 @@ def _gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, 
         terms = [gradient for gradient in gradients if gradient is not None]
     if len(terms) < 2:
         return next(iter(terms), None)
-    return _vector_op(em, ALGO_EXT.Addition, [(ALGO_EXT["in"], term) for term in terms], name)
+    return vector_op(em, ALGO_EXT.Addition, [(ALGO_EXT["in"], term) for term in terms], name)
 
 
 def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: Any, world_qtys: dict) -> None:
@@ -358,8 +354,8 @@ def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: A
     """
     if stem in em.expression_plans:
         return
-    gradient = _gradient_term(em, tree, "gradient", stem, "", owner, world_qtys)
-    moment = _gradient_term(em, tree, "moment", stem, "", owner, world_qtys)
+    gradient = gradient_term(em, tree, "gradient", stem, "", owner, world_qtys)
+    moment = gradient_term(em, tree, "moment", stem, "", owner, world_qtys)
     frame = em.graph.value(gradient, GEOM_COORD["as-seen-by"])
     norm = URIRef(f"{stem}-gradient-norm")
     add_quantity(em, norm, QuantityType.Dimensionless)
@@ -373,7 +369,7 @@ def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: A
     for suffix, total in (("gradient", gradient), ("gradient-moment", moment)):
         if total is None:
             continue
-        units[suffix] = _vector_op(
+        units[suffix] = vector_op(
             em,
             ALGO_EXT.Division,
             [(ALGO_EXT.dividend, total), (ALGO_EXT.divisor, norm)],

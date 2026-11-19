@@ -85,7 +85,14 @@ class Emission:
         self.emitted_norm_ops: set[URIRef] = set()
         self.emitted_views: set[URIRef] = set()
         self.emitted_pose_parts: set[URIRef] = set()
-        self.path_projections: set[URIRef] = set()
+        # (stated pose, "position" | "orientation") -> the part's coordinate.
+        self.pose_parts: dict[tuple[URIRef, str], URIRef] = {}
+        # A path's reference: the pose or value it carries at its parameter.
+        self.path_references: dict[Any, URIRef] = {}
+        # A followed path's (parameter, along-path speed) nodes.
+        self.followed_paths: dict[Any, tuple[URIRef, URIRef]] = {}
+        # (op tree stem, DFS path) -> the node that interior operand computes into.
+        self.operand_outputs: dict[tuple[URIRef, str], URIRef] = {}
         self.linear_distance_relations: dict[tuple[str, str], URIRef] = {}
         self.angular_distance_relations: dict[tuple[str, str], URIRef] = {}
         self.motion_time_endpoints: dict[str, tuple[URIRef, URIRef]] = {}

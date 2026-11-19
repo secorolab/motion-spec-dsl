@@ -16,43 +16,6 @@ COMP_ROB2B_URL = "https://comp-rob2b.github.io/metamodels/"
 _resolver = None
 
 
-def metamodels_root() -> Path | None:
-    """Locate the local secorolab metamodels checkout (honours METAMODELS_PATH)."""
-    roots = []
-    env_path = os.environ.get("METAMODELS_PATH")
-    if env_path:
-        roots.append(Path(env_path))
-    for start in (PACKAGE_ROOT, Path.cwd()):
-        roots.extend([start, *start.parents])
-    for root in roots:
-        for candidate in (root, root / "src" / "metamodels", root / "metamodels"):
-            if (candidate / "prov.json").exists():
-                return candidate
-    return None
-
-
-def metamodel_url_map() -> dict[str, str]:
-    """Map the metamodel IRI prefixes to their local checkouts, longest prefix first.
-
-    Without a checkout (an installed deployment) this is rdf-utils' own cache, read and filled
-    exactly as plain rdf-utils does.
-    """
-    root = metamodels_root()
-    if root is None:
-        # The metamodel prefixes are listed before the hosts: rdf-utils takes the first matching prefix.
-        return {
-            METAMODELS_URL: str(Path(PKG_CACHE_ROOT) / "secoro" / "metamodels"),
-            COMP_ROB2B_URL: str(Path(PKG_CACHE_ROOT) / "comp-rob2b" / "metamodels"),
-            URL_SECORO: str(Path(PKG_CACHE_ROOT) / "secoro"),
-            URL_COMP_ROB2B: str(Path(PKG_CACHE_ROOT) / "comp-rob2b"),
-        }
-    url_map = {METAMODELS_URL: str(root)}
-    comp_rob2b = root.parent / "comp-rob2b" / "metamodels"
-    if comp_rob2b.exists():
-        url_map[COMP_ROB2B_URL] = str(comp_rob2b)
-    return url_map
-
-
 def install_metamodel_resolver() -> None:
     """Point the process-wide resolver at the metamodels.
 
@@ -60,9 +23,35 @@ def install_metamodel_resolver() -> None:
     opener lives here: callers swap only its map.
     """
     global _resolver
-    url_map = metamodel_url_map()
+    env_path = os.environ.get("METAMODELS_PATH")
+    searched = [Path(env_path)] if env_path else []
+    for start in (PACKAGE_ROOT, Path.cwd()):
+        searched.extend([start, *start.parents])
+    root = next(
+        (
+            candidate
+            for directory in searched
+            for candidate in (directory, directory / "src" / "metamodels", directory / "metamodels")
+            if (candidate / "prov.json").exists()
+        ),
+        None,
+    )
+    if root is None:
+        # An installed deployment reads and fills rdf-utils' own cache, as plain rdf-utils does. The
+        # metamodel prefixes are listed before the hosts: rdf-utils takes the first matching prefix.
+        url_map = {
+            METAMODELS_URL: str(Path(PKG_CACHE_ROOT) / "secoro" / "metamodels"),
+            COMP_ROB2B_URL: str(Path(PKG_CACHE_ROOT) / "comp-rob2b" / "metamodels"),
+            URL_SECORO: str(Path(PKG_CACHE_ROOT) / "secoro"),
+            URL_COMP_ROB2B: str(Path(PKG_CACHE_ROOT) / "comp-rob2b"),
+        }
+    else:
+        url_map = {METAMODELS_URL: str(root)}
+        comp_rob2b = root.parent / "comp-rob2b" / "metamodels"
+        if comp_rob2b.exists():
+            url_map[COMP_ROB2B_URL] = str(comp_rob2b)
     if _resolver is None:
-        _resolver = IriToFileResolver(url_map, download=metamodels_root() is None)
+        _resolver = IriToFileResolver(url_map, download=root is None)
     else:
         _resolver.url_map = url_map
     install_resolver(_resolver)

@@ -93,6 +93,7 @@ from motion_spec_dsl.classes.views import (
     TOLERANCE_DEFAULT_KIND,
     constraint_kind,
     pose_frame_source,
+    resolve_world_quantity,
 )
 
 _TWO_SUBSPACE_TYPE_NAMES = {
@@ -109,7 +110,7 @@ _PRIMITIVE_DIRECTION_KEY = {
 _LINE_LINE_OPS = ("LineLineToLinearDistance", "LineOnLineProjection")
 
 
-def _literal_xyz(coords) -> tuple[float, float, float] | None:
+def literal_xyz(coords) -> tuple[float, float, float] | None:
     """The three literal numbers of COORDS, or None for another arity or a reference."""
     if len(coords.values) != 3 or any(element.ref is not None for element in coords.values):
         return None
@@ -228,7 +229,7 @@ def validate_static_path_geometry(model: Model) -> None:
             quantity = quantity.ref
         if not isinstance(quantity, ContextQuantity) or not isinstance(quantity.value, VectorXYZ):
             continue
-        vector = _literal_xyz(quantity.value.coords)
+        vector = literal_xyz(quantity.value.coords)
         if vector is None:
             continue
         norm = math.sqrt(sum(component * component for component in vector))
@@ -449,7 +450,7 @@ def validate_direction_operands(model: Model) -> None:
                 f"{label} '{direction.name}' states no 'as-seen-by' frame", **location
             )
         value = direction.value
-        if not isinstance(value, VectorXYZ) or _literal_xyz(value.coords) is None:
+        if not isinstance(value, VectorXYZ) or literal_xyz(value.coords) is None:
             raise TextXSemanticError(
                 f"{label} '{direction.name}' is no literal 3-vector", **location
             )
@@ -467,7 +468,7 @@ def validate_alignment_targets(model: Model) -> None:
             if view_form(spec) == ViewForm.Alignment:
                 reference = spec.view.binary.right
                 reference = reference.ref if isinstance(reference, ContextQuantityAlias) else reference
-                nonzero = [v for v in _literal_xyz(reference.value.coords) if abs(v) > 1e-9]
+                nonzero = [v for v in literal_xyz(reference.value.coords) if abs(v) > 1e-9]
                 if len(nonzero) != 1 or abs(abs(nonzero[0]) - 1.0) > 1e-6:
                     raise TextXSemanticError(
                         f"'{spec.name}' reference operand is no signed unit frame axis -- a point "
@@ -685,7 +686,7 @@ def validate_context_geometry(model: Model) -> None:
                 raise TextXSemanticError(
                     f"direction '{quantity.name}' states no 'as-seen-by' frame", **location
                 )
-            if isinstance(value, VectorXYZ) and _literal_xyz(value.coords) is None:
+            if isinstance(value, VectorXYZ) and literal_xyz(value.coords) is None:
                 raise TextXSemanticError(
                     f"direction '{quantity.name}' is no three literal components", **location
                 )
@@ -990,7 +991,7 @@ def validate_motion_world_scope(model: Model) -> None:
                         pose_reads.append((spec, (primitive_frame, frames[1]), None, "a Table II expression"))
             operand = view.moving or view.on or view.progress
             if operand is not None:
-                moved = operand.moved if isinstance(operand.moved, WorldQuantity) else world.get(operand.moved.name)
+                moved = resolve_world_quantity(operand.moved, world)
                 frames = pose_frame_names(moved) if moved is not None else None
                 if frames is not None:
                     twist_reads.append((spec, moved, frames[:2]))

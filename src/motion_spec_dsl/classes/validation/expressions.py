@@ -97,25 +97,25 @@ def validate_sampled_quantities(model: Model) -> None:
         )
 
 
-def _moved_leaves(node, world: dict) -> list:
+def moved_leaves(node, world: dict) -> list:
     """Every leaf of NODE the motion moves, with the (frame, half) it moves along."""
     if isinstance(node, QOpNode):
-        return [moved for operand in node.operands for moved in _moved_leaves(operand, world)]
+        return [moved for operand in node.operands for moved in moved_leaves(operand, world)]
     gradient = leaf_gradient(node, world)
     return [] if gradient is None else [(node, gradient)]
 
 
-def _check_divisors(node, spec, location, world: dict) -> None:
+def check_divisors(node, spec, location, world: dict) -> None:
     if not isinstance(node, QOpNode):
         return
-    if node.op == "divide" and _moved_leaves(node.operands[1], world):
+    if node.op == "divide" and moved_leaves(node.operands[1], world):
         raise TextXSemanticError(
             f"constraint '{spec.name}' divides by a term the motion moves -- the expression has "
             "no value where that term crosses zero; a monitor accepts it",
             **location,
         )
     for operand in node.operands:
-        _check_divisors(operand, spec, location, world)
+        check_divisors(operand, spec, location, world)
 
 
 def validate_controlled_expressions(model: Model) -> None:
@@ -147,7 +147,7 @@ def validate_controlled_expressions(model: Model) -> None:
                 continue
             location = get_location(controller)
             try:
-                moved = _moved_leaves(tree, world)
+                moved = moved_leaves(tree, world)
             except ValueError as exc:
                 raise TextXSemanticError(
                     f"constraint '{spec.name}' has no direction to be driven along -- {exc}",
@@ -159,7 +159,7 @@ def validate_controlled_expressions(model: Model) -> None:
                     "direction to drive it along",
                     **location,
                 )
-            _check_divisors(tree, spec, location, world)
+            check_divisors(tree, spec, location, world)
             frames = {frame for _leaf, (frame, _half) in moved}
             if len(frames) > 1:
                 raise TextXSemanticError(

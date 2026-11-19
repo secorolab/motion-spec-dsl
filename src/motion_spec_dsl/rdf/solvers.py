@@ -99,7 +99,8 @@ def emit_force_command_wrench(
     add_quantity(em, signal, QuantityType.Force)
     em.graph.add((URIRef(ctrl.uri), CSTR_HDL["control-signal"], signal))
     axis = str(spec.view.axis) if spec.view.axis is not None else None
-    expression = em.expression_plans.get(em.graph.value(URIRef(spec.uri), CSTR.quantity))
+    constrained = em.graph.value(URIRef(spec.uri), CSTR.quantity)
+    expression = em.expression_plans.get(constrained)
     if expression is not None:
         # An expression pushes along its own gradient, from the frame its terms share.
         as_seen_by, direction_node, point_node = expression.frame, expression.gradient, expression.frame
@@ -107,7 +108,7 @@ def emit_force_command_wrench(
         as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
         direction_node = declared_uri(f"direction-{ctrl.name}", ctrl)
         if qty.type == WorldQuantityType.Pose and constraint_view_subspace(spec) == "distance" and axis is None:
-            emit_pose_to_direction(em, direction_node, qty, as_seen_by, motion, ctrl.name)
+            emit_pose_to_direction(em, direction_node, constrained, as_seen_by, motion, ctrl.name)
         elif axis is not None:
             emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         else:
@@ -267,42 +268,6 @@ def emit_solver_interfaces(
             em.graph.add((driver_node, SLV["joint-force"], spec_node))
 
 
-def emit_platform_force_drivers(
-    em: Emission,
-    handler: ConstraintHandler,
-    motion: GuardedMotion,
-    solver: MobilePlatformSolver,
-    solver_node: URIRef,
-    world_qtys: dict,
-) -> None:
-    """The command wrenches of the force and moment controllers routed to a force distribution."""
-    driver_node = owned_uri(em, f"driver-{solver.name}-{handler.name}", handler)
-    em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
-    em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
-    em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
-    for item in handler.controllers:
-        ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
-        if controller_solver(handler, ctrl) is not solver:
-            continue
-        spec = ctrl.params.constraint.constraint
-        command = controller_command_record(ctrl)
-        if command.is_moment_command:
-            qty = resolve_constraint_quantity(em, spec, world_qtys)
-            wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
-        elif command.is_force_command:
-            qty = resolve_constraint_quantity(em, spec, world_qtys)
-            # A platform's twist is stated in context; its frames give the axis as a world twist's would.
-            context_qty = spec.view.quantity
-            if qty is None and isinstance(context_qty, ContextQuantity):
-                context_qty = context_qty.ref if isinstance(context_qty, ContextQuantityAlias) else context_qty
-                if context_qty.props is not None:
-                    qty = context_qty
-            wrench_node = emit_force_command_wrench(em, ctrl, spec, qty, motion)
-        else:
-            continue
-        emit_cartesian_force_spec(em, ctrl, wrench_node, driver_node)
-
-
 def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion, world_qtys: dict) -> None:
     """A handler's solvers by mechanism: serial-chain dynamics or kinematics, mobile platform, or forwarding."""
     solvers = [item.ref.solver if isinstance(item, SolverAlias) else item for item in handler.solvers]
@@ -320,7 +285,31 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
                 em.graph.add((solver_node, predicate, URIRef(solver.quantity.quantity.uri)))
             # A distribution is fed wrenches: a bare scalar has no direction to distribute.
             if solver.algorithm == "ForceDistribution":
-                emit_platform_force_drivers(em, handler, motion, solver, solver_node, world_qtys)
+                driver_node = owned_uri(em, f"driver-{solver.name}-{handler.name}", handler)
+                em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
+                em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
+                em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
+                for item in handler.controllers:
+                    ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
+                    if controller_solver(handler, ctrl) is not solver:
+                        continue
+                    spec = ctrl.params.constraint.constraint
+                    command = controller_command_record(ctrl)
+                    if command.is_moment_command:
+                        qty = resolve_constraint_quantity(em, spec, world_qtys)
+                        wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
+                    elif command.is_force_command:
+                        qty = resolve_constraint_quantity(em, spec, world_qtys)
+                        # A platform's twist is stated in context; its frames give the axis as a world twist's would.
+                        context_qty = spec.view.quantity
+                        if qty is None and isinstance(context_qty, ContextQuantity):
+                            context_qty = context_qty.ref if isinstance(context_qty, ContextQuantityAlias) else context_qty
+                            if context_qty.props is not None:
+                                qty = context_qty
+                        wrench_node = emit_force_command_wrench(em, ctrl, spec, qty, motion)
+                    else:
+                        continue
+                    emit_cartesian_force_spec(em, ctrl, wrench_node, driver_node)
             continue
         driver_stem = f"{solver.name}-{handler.name}" if len(solvers) > 1 else handler.name
         driver_node = owned_uri(em, f"driver-{driver_stem}", handler)

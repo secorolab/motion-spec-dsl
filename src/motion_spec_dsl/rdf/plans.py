@@ -207,7 +207,8 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     table = GEOMETRIC_DISTANCE_OPS if view_form(spec) == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
     op_type = table[(geometric_operand_kind(a_ref), geometric_operand_kind(b_ref))]
     motion = owning_motion(spec)
-    stem = f"geo-distance-{motion.name}-{spec.name}"
+    target = constraint_carrier(spec, world_qtys)
+    stem = target.name
     primitive = b_ref.ref if isinstance(b_ref, ContextQuantityAlias) else b_ref
     primitive_key = GeometricPropKey.Normal if primitive.type == QuantityType.Plane else GeometricPropKey.Along
     primitive_direction = geo_prop_value(primitive.props, primitive_key)
@@ -249,7 +250,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
             relation_a=str(line_a.uri),
             relation_b=str(primitive.uri),
             gradient_frame=frame,
-            target=constraint_carrier(spec, world_qtys),
+            target=target,
         )
         em.plans[spec] = plan
         return plan
@@ -270,7 +271,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         relation_a=str(frame_origin(em, owned_uri(em, point_of, motion))),
         relation_b=str(primitive.uri),
         gradient_frame=point_wrt,
-        target=constraint_carrier(spec, world_qtys),
+        target=target,
     )
     em.plans[spec] = plan
     return plan

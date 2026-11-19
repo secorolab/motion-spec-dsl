@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from motion_spec_dsl.classes.context import (
+    JOINT_SCALAR_TYPES,
     ContextQuantity,
     ContextQuantityAlias,
     ContextRef,
@@ -96,12 +97,6 @@ _SUBSPACE_TYPE: dict[str, QuantityType] = {
     "torque": QuantityType.Torque,
 }
 
-_JOINT_TYPES = {
-    WorldQuantityType.JointPosition: QuantityType.Angle,
-    WorldQuantityType.JointVelocity: QuantityType.AngularVelocity,
-    WorldQuantityType.JointForce: QuantityType.Torque,
-}
-
 
 class DimensionError(ValueError):
     """Dimension inference failed for a quantity-expression subexpression."""
@@ -111,7 +106,7 @@ class DimensionError(ValueError):
         self.expr = expr
 
 
-def _pose_subspace_type(subspace, axis, leaf) -> QuantityType:
+def pose_subspace_type(subspace, axis, leaf) -> QuantityType:
     if subspace is None:
         return QuantityType.Pose
     if subspace == "position":
@@ -121,7 +116,7 @@ def _pose_subspace_type(subspace, axis, leaf) -> QuantityType:
     raise DimensionError(f"a pose has no '{subspace}' subspace", leaf)
 
 
-def _selected_subspace_type(subspace, axis, leaf, whole_label: str) -> QuantityType:
+def selected_subspace_type(subspace, axis, leaf, whole_label: str) -> QuantityType:
     if subspace is None:
         raise DimensionError(
             f"a whole {whole_label} is not supported in a quantity expression -- "
@@ -145,11 +140,11 @@ def resolve_leaf(leaf) -> QuantityType:
         return VECTOR_QUANTITY_TYPE.get(unit.vector, QuantityType.Dimensionless)
     quantity, subspace, axis = leaf.quantity, leaf.subspace, leaf.axis
     if isinstance(quantity, WorldQuantity):
-        if quantity.type in _JOINT_TYPES:
-            return _JOINT_TYPES[quantity.type]
+        if quantity.type in JOINT_SCALAR_TYPES:
+            return JOINT_SCALAR_TYPES[quantity.type]
         if quantity.type == WorldQuantityType.Pose:
-            return _pose_subspace_type(subspace, axis, leaf)
-        return _selected_subspace_type(subspace, axis, leaf, str(quantity.type))
+            return pose_subspace_type(subspace, axis, leaf)
+        return selected_subspace_type(subspace, axis, leaf, str(quantity.type))
     if not isinstance(quantity, ContextQuantity):
         raise DimensionError("expression leaf resolves to no quantity", leaf)
     if isinstance(quantity, ContextQuantityAlias):
@@ -166,9 +161,9 @@ def resolve_leaf(leaf) -> QuantityType:
             raise DimensionError(f"a {qty_type} has no axis components", leaf)
         return VECTOR_COMPONENT_TYPE[qty_type]
     if qty_type == QuantityType.Pose:
-        return _pose_subspace_type(subspace, axis, leaf)
+        return pose_subspace_type(subspace, axis, leaf)
     if qty_type in _UNSUPPORTED_CONTEXT_TYPES:
-        return _selected_subspace_type(subspace, axis, leaf, str(qty_type))
+        return selected_subspace_type(subspace, axis, leaf, str(qty_type))
     if subspace is not None:
         raise DimensionError(f"a {qty_type} has no '{subspace}' subspace", leaf)
     return qty_type

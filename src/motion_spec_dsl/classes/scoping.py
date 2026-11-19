@@ -11,7 +11,7 @@ from textx import get_children, get_location, get_model, get_parent_of_type, tex
 from textx.exceptions import TextXSemanticError
 
 
-def _fqn(obj) -> str:
+def fqn(obj) -> str:
     """Dotted path of named ancestors, textX FQN style (unnamed containers are transparent)."""
     parts = []
     while obj is not None:
@@ -20,14 +20,6 @@ def _fqn(obj) -> str:
             parts.append(name)
         obj = getattr(obj, "parent", None)
     return ".".join(reversed(parts))
-
-
-def _all_models(obj) -> list:
-    model = get_model(obj)
-    models = list(model._tx_model_repository.all_models)
-    if not any(m is model for m in models):
-        models.append(model)
-    return models
 
 
 class SceneRefProvider(InstancedRefScopeProvider):
@@ -41,23 +33,24 @@ class SceneRefProvider(InstancedRefScopeProvider):
         target = super().__call__(obj, attr, obj_ref)
         if target is not None:
             return target
-        return self._resolve_suffix(obj, obj_ref)
-
-    def _resolve_suffix(self, obj, obj_ref):
         name = obj_ref.obj_name
         tail = "." + name
+        model = get_model(obj)
+        models = list(model._tx_model_repository.all_models)
+        if not any(m is model for m in models):
+            models.append(model)
         # Template internals are blueprints: instances carry the world identity.
         matched_nodes = [
             node
-            for model in _all_models(obj)
-            for node in get_children(lambda node: textx_isinstance(node, obj_ref.cls), model)
-            if (_fqn(node) == name or _fqn(node).endswith(tail))
+            for loaded in models
+            for node in get_children(lambda node: textx_isinstance(node, obj_ref.cls), loaded)
+            if (fqn(node) == name or fqn(node).endswith(tail))
             and get_parent_of_type(KinematicTreeTemplate, node) is None
         ]
         if not matched_nodes:
             return None
         if len(matched_nodes) > 1:
-            names = ", ".join(_fqn(node) for node in matched_nodes)
+            names = ", ".join(fqn(node) for node in matched_nodes)
             raise TextXSemanticError(
                 f"'{name}' is ambiguous, qualify it further: {names}",
                 **get_location(obj),

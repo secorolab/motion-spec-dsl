@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from rdflib.graph import Dataset
-from rdflib.namespace import RDF, XSD, Namespace
+from rdflib.namespace import RDF, XSD
 from rdflib.term import Literal, URIRef
 
 from motion_spec_dsl.classes.constraint_handler import (
@@ -48,10 +48,7 @@ _COERCIBLE_DATATYPES = (XSD.double, XSD.integer)
 def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
     """The dataset of MODEL's handlers, motions and deployment, with its JSON-LD namespace context."""
     em = Emission(model)
-    context: dict[str, Any] = {
-        prefix: str(namespace if isinstance(namespace, Namespace) else namespace._NS)
-        for prefix, namespace in GRAPH_BINDINGS
-    }
+    context: dict[str, Any] = {prefix: str(namespace) for prefix, namespace in GRAPH_BINDINGS}
     for included in em.models:
         if not isinstance(included, Model):
             continue
