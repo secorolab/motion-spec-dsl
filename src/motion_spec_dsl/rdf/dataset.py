@@ -76,7 +76,6 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
             for prefix, uri in bindings:
                 em.dataset.bind(prefix, uri)
                 context[prefix] = uri
-    # A constraint more than one motion names has its controllers and solvers emitted once.
     motions_by_spec: dict[Any, set[str]] = {}
     for handler in em.handlers:
         if isinstance(handler.motion, GuardedMotion):
@@ -105,12 +104,10 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
         emit_map_operations(em, motion, constraints, world_qtys)
         emit_constraint_handler(em, handler, motion, world_qtys, shared_specs, handler_order)
         emit_solvers(em, handler, motion, world_qtys)
-    # A derived scalar gets the ops a constraint holding its view would, owned by its declaring context.
     for declaration, declared_node in em.derived_scalar_declarations:
         derived = derived_scalar_spec(em, declaration)
         owner = derived.parent.parent
         emit_map_operations(em, owner, [derived], all_world_qtys)
-        # The declared name is what the model reads: tied to the view's scalar by a one-input sum.
         target = resolve_constraint_quantity(em, derived, all_world_qtys)
         scalar = owned_uri(em, scalar_id(target, constraint_view_subspace(derived), None), owner)
         zero = owned_uri(em, f"{declaration.name}-zero", owner)
@@ -121,8 +118,7 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
         em.graph.add((copy_op, ALGO_EXT["in"], scalar))
         em.graph.add((copy_op, ALGO_EXT["in"], zero))
         em.graph.add((copy_op, ALGO_EXT.out, declared_node))
-    # rdflib serializes numbers bare under an active context, so a whole double would read back
-    # as an integer; a term with one numeric datatype declares it once.
+    # rdflib writes whole doubles bare under a context
     datatypes: dict[URIRef, set[URIRef]] = {}
     for _subject, predicate, obj in em.graph:
         if isinstance(obj, Literal) and obj.datatype in _COERCIBLE_DATATYPES:
@@ -133,7 +129,6 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
             continue
         curies = []
         for iri in (str(predicate), str(next(iter(found)))):
-            # The longest namespace the IRI falls in names it.
             longest = None
             for prefix, namespace in context.items():
                 if iri.startswith(namespace) and (longest is None or len(namespace) > len(longest[1])):

@@ -54,22 +54,19 @@ from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer
 from motion_spec_dsl.classes.motion_spec import ConstraintSection
 from motion_spec_dsl.classes.path import PathValue
 
-# One default band per unit family: an axis of a position and a distance are both metres.
+# an axis of a position and a distance are both metres
 TOLERANCE_DEFAULT_KIND = {
     QuantityType.Distance: QuantityType.Position,
     QuantityType.Angle: QuantityType.Orientation,
     QuantityType.PlaneAngle: QuantityType.Orientation,
 }
-# (whole part, one axis of it) kinds of a pose or path's position and orientation.
 POSE_PART_KINDS = {
     "position": (QuantityType.Position, QuantityType.Distance),
     "orientation": (QuantityType.Orientation, QuantityType.Angle),
 }
 POSE_KINDS = {QuantityType.Pose, ReferenceGeneratorType.Path}
-# The subspaces a component moves along a line in, and those it turns about an axis in.
 LINEAR_PARTS = {"position", "linvel", "linacc", "force"}
 ANGULAR_PARTS = {"orientation", "angvel", "angacc", "torque"}
-# The kind of one subspace of a context twist or wrench.
 COMPOSITE_PART_KINDS = {
     (QuantityType.VelocityTwist, "linvel"): QuantityType.LinearVelocity,
     (QuantityType.VelocityTwist, "angvel"): QuantityType.AngularVelocity,
@@ -235,7 +232,6 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
         ]
         return WorldQuantity(motion, WorldQuantityType.Pose, f"distance-{motion.name}-{constraint.name}", GeometricProps(None, pairs))
     if form in ANGLE_VIEW_FORMS:
-        # Only the first operand moves; a plane stands in by its normal.
         planes = (form == ViewForm.PlaneAngle, form != ViewForm.Alignment)
         frames = []
         for ref, is_plane in zip((binary.left, binary.right), planes):
@@ -262,7 +258,6 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
     point = distance_operand(binary.left, world_quantities)
     point_wrt = pose_frame_names(point)[1]
     primitive_frame = geo_prop(primitive.props, "of")
-    # A line riding the point's measurement frame has that frame's origin, so no pose to read.
     if op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt:
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, point.props)
     origin = existing_world_pose(world_quantities, primitive_frame, point_wrt)
@@ -276,7 +271,6 @@ def pose_frame_source(quantity: ContextQuantity, constraints: list, world_quanti
     equality constraint compares it with. None when nothing states them.
     """
     value = quantity.value
-    # (frame names, quantity naming them) candidates.
     sources = []
     for sibling in quantity.parent.declaration:
         if isinstance(sibling, ContextQuantity) and isinstance(sibling.value, PathValue):

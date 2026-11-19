@@ -203,13 +203,11 @@ class MonitorAction:
         self.event = event
         self.fallback = fallback
         self.flag = flag
-        # `publish: events {..}`: one message per event, carrying its IRI.
         self.events = events
         self.topic = topic
         self.fields = fields
-        # Unstated, a verdict goes out every cycle the motion is active.
+        # none: publish every active cycle
         self.rate = rate
-        # The sugar form's one value, whose field the message type resolves.
         self.value = value
         self.outcome = outcome
         self.server = server
@@ -223,7 +221,6 @@ class MonitorAction:
             self.kind = "publish"
         else:
             self.kind = "flag"
-        # (dot-path, authored text) rows; the sugar form leaves the path to the message type.
         written = [((), value)] if value is not None else [(item.path, item.value) for item in fields]
         self.assignments = [
             (".".join(path), field_value.constant or str(field_value.literal))
@@ -255,7 +252,6 @@ class MonitorEntry(NamedNamespaceObject):
         trigger = next(iter(self.actions_by_kind.get("trigger", [])), None)
         self.trigger = None if trigger is None else (trigger[0].state, trigger[1].event)
         self.event = None if trigger is None else trigger[1].event
-        # The sustain the triggering state is entered under.
         self.debounce = None if trigger is None else trigger[0].sustain
         self.debounce_duration = None if self.debounce is None else float(self.debounce.value)
         self.debounce_unit = None if self.debounce is None else self.debounce.unit
@@ -263,7 +259,6 @@ class MonitorEntry(NamedNamespaceObject):
         self.flag = "" if flag is None else flag[1].flag
         hold = next(iter(self.actions_by_kind.get("hold", [])), None)
         self.fallback = None if hold is None else hold[1].fallback
-        # Reaching the answering state is what the model calls the goal finished.
         self.answer = next(iter(self.actions_by_kind.get("result", [])), None)
         self.published = self.actions_by_kind.get("publish", [])
         self.topic = self.published[0][1].topic if self.published else None
@@ -307,7 +302,7 @@ class ControllerAlias(ControllerEntry):
         NamedNamespaceObject.__init__(self, parent=parent, name=name or controller.name)
         self.ref = ref
         self._uri = controller.uri
-        # The controller may still hold its raw grammar values: textX initializes it later.
+        # textX initializes the controller later
         self.type = authored_enum(ControllerType, str(controller.type))
         self.params = controller.params
         command_type = controller.command_type
@@ -318,7 +313,7 @@ class ControllerAlias(ControllerEntry):
 
 def controller_gains(terms) -> dict[ControllerParamName, float | dict]:
     """The gains a controller's authored terms state, by name: one value, or one per joint entry."""
-    # Keyed by the entry, not its joint: an instanced-tree joint is rebound after construction.
+    # keyed by entry: instanced-tree joints are rebound later
     return {
         authored_enum(ControllerParamName, str(term.name)): (
             const_value(term.value)
@@ -349,7 +344,6 @@ class PIDControllerParams:
         self.measured_derivative = measured_derivative
         self.output_saturation = output_saturation
         self.integral_saturation = integral_saturation
-        # The turn a circular quantity's error is read onto.
         self.error_normalization = error_normalization
         self.terms = terms
         gains = controller_gains(terms)
@@ -543,7 +537,6 @@ def motion_context_quantities(
     for controller in handler.controllers:
         controller = controller.ref.controller if isinstance(controller, ControllerAlias) else controller
         profiles.append(controller.params.profile)
-    # (quantity, whether it replaces an earlier one): shared ones are resolved, as were profiles.
     candidates = [
         (item.ref if isinstance(item, ContextQuantityAlias) else item, False)
         for ctx in shared

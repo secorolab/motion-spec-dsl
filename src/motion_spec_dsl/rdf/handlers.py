@@ -90,7 +90,6 @@ from motion_spec_dsl.rdf_parser.vocab import (
     TIME,
 )
 
-# Subspaces whose pose equality the pose-difference machinery evaluates, not a scalar error.
 _POSE_COMMAND_SUBSPACES = {"pose", "position", "orientation", "distance", "rotation"}
 
 
@@ -194,14 +193,12 @@ def emit_constraint_handler(
     emit_context_members(em, handler_node, handler)
     em.graph.add((handler_node, APP.order, Literal(handler_order)))
     em.graph.add((handler_node, CSTR_HDL.motion, owned_uri(em, f"motion-{motion.name}", motion)))
-    # A motion meant to keep running never fires the event that would bind it to a state.
     if handler.runs_in is not None:
         em.graph.add((handler_node, CSTR_HDL_EXT["runs-in-state"], URIRef(handler.runs_in.uri)))
     event_loop_node = URIRef(f"{handler.uri}.event-loop")
     seen_error_ids: set[str] = set()
     seen_eval_ids: set[str] = set()
     error_ids: dict[str, str] = {}
-    # Constraints a controller drives or a monitor watches; the while sweep evaluates the rest.
     claimed: set[str] = set()
     for controller_order, item in enumerate(handler.controllers):
         ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
@@ -215,7 +212,6 @@ def emit_constraint_handler(
         command = controller_command_record(ctrl)
         ctrl_node = URIRef(ctrl.uri)
         em.graph.add((ctrl_node, RDF.type, CSTR_HDL.Controller))
-        # Only a derived moment is stated beyond what was authored, so ids and force commands stay.
         command_type = ctrl.command_type
         if command_type is None and command.is_moment_command:
             command_type = command.command_type
@@ -242,7 +238,6 @@ def emit_constraint_handler(
                 (CSTR_HDL["integral-gain"], "integral", params.ki),
             ):
                 if isinstance(gain, dict):
-                    # One gain per joint, each naming the joint it acts on.
                     for entry, value in gain.items():
                         gain_node = URIRef(f"{ctrl_node}-{suffix}-{entry.joint.name}")
                         em.graph.add((gain_node, QUDT_SCHEMA.value, Literal(float(value), datatype=XSD.double)))
@@ -258,7 +253,6 @@ def emit_constraint_handler(
         em.graph.add((ctrl_node, CSTR_HDL.constraint, URIRef(spec.uri)))
         derivative = ctrl.params.measured_derivative
         if derivative is not None and isinstance(derivative.quantity, WorldQuantity):
-            # A bare subspace leaves the per-axis controller to read the component it drives.
             if derivative.axis is not None:
                 derivative_node = emit_profile_view_node(em, derivative, handler)
             elif isinstance(derivative.quantity, WorldQuantityAlias):
@@ -271,7 +265,6 @@ def emit_constraint_handler(
             em.graph.add((ctrl_node, CSTR_HDL_EXT.solver, owned_uri(em, f"{solver.name}-{handler.name}", handler)))
         if params.output_saturation is not None:
             output = declared_uri(f"output-{ctrl.name}", ctrl)
-            # Short of a force or torque, a feedback law outputs a velocity through IVK, else an acceleration.
             output_solver = controller_solver(ctrl.parent, ctrl)
             velocity = isinstance(output_solver, SerialChainSolver) and output_solver.algorithm == "IVK"
             if ctrl.type == ControllerType.FeedForward or command.command_type in (
@@ -295,8 +288,7 @@ def emit_constraint_handler(
             emit_saturation(
                 em, ctrl_node, declared_uri(f"sat-integral-{ctrl.name}", ctrl), params.integral_saturation, integral, ctrl
             )
-        # A context or expression view names no scalar, so its error is named after its evaluator;
-        # an alignment by its operands and cone, so two angles on one pose keep two errors.
+        # two angles on one pose keep two errors
         if along_id is not None:
             sid = along_id
         elif quantityless:
@@ -306,7 +298,6 @@ def emit_constraint_handler(
         else:
             sid = constraint_scalar_id(qty, spec)
         error_id = f"{sid}-err" if spec in shared_specs else f"{sid}-err-{motion.name}"
-        # A joint impedance takes the pose its solver solves for, not an error along the constraint.
         feed_forward = ctrl.type == ControllerType.FeedForward or command.is_joint_impedance_command
         if (
             qty is not None
@@ -322,7 +313,6 @@ def emit_constraint_handler(
         if not feed_forward:
             em.graph.add((ctrl_node, CSTR_HDL["error-signal"], owned_uri(em, error_id, spec.parent)))
         if feed_forward and isinstance(spec.expr, EqualityConstraint) and spec.expr.reference.quantity is not None:
-            # A generator's output when one rewrites the reference, else the whole quantity stated.
             plan = em.reference_plans[spec]
             reference = plan.admittance or plan.profile or URIRef(spec.expr.reference.quantity.uri)
             em.graph.add((ctrl_node, CSTR_HDL_EXT["reference-signal"], reference))
@@ -335,7 +325,6 @@ def emit_constraint_handler(
         target = monitor.constraint
         group = target.constraint if not isinstance(target, (UntilMonitorRef, WhenMonitorRef)) else None
         if isinstance(group, ConstraintGroup) or isinstance(target, (UntilMonitorRef, WhenMonitorRef)):
-            # A group or whole section aggregates its members and points at the node carrying its logic.
             if isinstance(group, ConstraintGroup):
                 items = group.constraints
             else:
@@ -381,7 +370,6 @@ def emit_constraint_handler(
         for guard in guards:
             em.graph.add((monitor_node, CSTR_HDL.constraint, guard))
         if monitor.answer is not None:
-            # A member of the monitor, so the same monitor may also publish: one node, one message.
             block, action = monitor.answer
             answer_node = URIRef(f"{monitor.uri}.answer")
             em.graph.add((monitor_node, RDFS.member, answer_node))
@@ -399,7 +387,6 @@ def emit_constraint_handler(
                 em.graph.add((row, ROS["field-path"], Literal(path)))
                 em.graph.add((row, RDF.value, Literal(value)))
         if monitor.occurrence_topic is not None:
-            # Each announced event is a whole message, with no value to tell it from a field row.
             em.graph.add((monitor_node, RDF.type, ROS.Topic))
             em.graph.add((monitor_node, ROS["channel-name"], Literal(monitor.occurrence_topic.channel_name)))
             em.graph.add((monitor_node, ROS["type-name"], Literal(monitor.occurrence_topic.type_name)))
@@ -417,7 +404,6 @@ def emit_constraint_handler(
                         em, rate, float(action.rate.value), NS_MM_QUDT_QTY["Frequency"], DSL_UNITS[action.rate.unit].iri
                     )
                     em.graph.add((monitor_node, SENSORS["update-rate"], rate))
-                # A violated state's rows are the otherwise, under no condition.
                 conditions = guards if block.state == "satisfied" else []
                 rows += [(path, value, conditions) for path, value in action.assignments]
             for row_index, (path, value, conditions) in enumerate(rows):
@@ -445,7 +431,6 @@ def emit_constraint_handler(
             em.graph.add((monitor_node, RDF.type, CSTR_HDL.LevelTriggeredMonitor))
             em.graph.add((monitor_node, CSTR_HDL.flag, signal_node))
         em.graph.add((handler_node, CSTR_HDL.monitors, monitor_node))
-    # An unclaimed `while` bound is still compared and logged, not left a constant nothing reads.
     for item in flatten_constraint_items(motion.while_.constraints):
         spec = item.constraint if isinstance(item, ConstraintAlias) else item
         if spec.disabled or spec.uri in claimed:
@@ -461,14 +446,12 @@ def emit_constraint_handler(
         em.graph.add((node, SLV["attached-to"], body_node))
         if handler.runs_in is not None:
             em.graph.add((node, CSTR_HDL_EXT["runs-in-state"], URIRef(handler.runs_in.uri)))
-        # The wrench is composed by the ops a force or moment command uses, in its direction's frame.
         direction = (perturbation.force_direction or perturbation.moment_direction).quantity
         direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
         as_seen_by = owned_uri(em, geo_prop(direction.props, "as-seen-by") or geo_prop(direction.props, "wrt"), direction)
         point_node = declared_uri(f"point-{perturbation.name}", perturbation)
         position_node = declared_uri(f"position-{perturbation.name}", perturbation)
         emit_zero_position_coordinate(em, position_node, point_node, as_seen_by)
-        # (kind, magnitude, direction, operator type, magnitude predicate) per stated part.
         parts = []
         if perturbation.force is not None:
             parts.append(

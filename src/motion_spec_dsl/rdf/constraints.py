@@ -113,7 +113,6 @@ def emit_constraint_tolerance(
     owner, suffix = motion, f"{spec.name}-tolerance"
     is_equality = isinstance(spec.expr, EqualityConstraint) or spec.view.on is not None or spec.view.moving is not None
     if band is None and is_equality:
-        # One node per kind, so every constraint taking the default points at the same band.
         band = em.tolerance_defaults.get(TOLERANCE_DEFAULT_KIND.get(scalar_t, scalar_t))
         owner, suffix = em.default_ns_owner, f"default-tolerance-{scalar_t}"
     if band is None:
@@ -121,7 +120,6 @@ def emit_constraint_tolerance(
     if band.bare is None:
         band_node = emit_context_ref_node(em, band, owner, suffix)
     else:
-        # An inline band takes its kind from the value it bounds.
         band_node = owned_uri(em, suffix, owner)
         if band_node not in em.emitted_bands:
             em.emitted_bands.add(band_node)
@@ -151,7 +149,6 @@ def emit_constraints(
             qty_node = owned_uri(em, f"{spec.name}-elapsed", motion)
             em.graph.add((qty_node, RDF.type, QUDT_SCHEMA.Quantity))
             emit_quantity_kind(em, qty_node, NS_MM_QUDT_QTY["Time"])
-            # The clock ticks in seconds.
             em.graph.add((qty_node, QUDT_SCHEMA.unit, DSL_UNITS["s"].iri))
             em.graph.add((node, CSTR.quantity, qty_node))
             if str(motion.uri) not in em.motion_time_endpoints:
@@ -165,7 +162,6 @@ def emit_constraints(
             begin_node = entry_node
             if observed is not None:
                 if str(observed.uri) not in em.observation_instants:
-                    # SOSA's phenomenonTime on the observed property, filled by the run.
                     instant = owned_uri(em, f"{observed.name}-observed", observed)
                     em.graph.add((instant, RDF.type, TIME.Instant))
                     em.graph.add((URIRef(observed.uri), SOSA.phenomenonTime, instant))
@@ -211,7 +207,6 @@ def emit_constraints(
             em.graph.add((node, RDF.type, constraint_type_iri(QuantityType.LinearVelocity)))
             em.graph.add((node, CSTR.quantity, speed_node))
             em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
-            # A progress guard only decides whether the current action may go on; it never adds a solver row.
             if view.moving is None:
                 em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
                 em.graph.add((node, RDF.type, CSTR.GreaterThanConstraint))
@@ -230,7 +225,6 @@ def emit_constraints(
             em.graph.add((profile_node, GEOM_OP_EXT["path-parameter"], parameter_node))
             em.reference_plans[spec] = ReferencePlan(None, None, ref_node, None, ref_node)
             em.graph.add((node, CSTR["reference-value"], ref_node))
-            # A commanded speed is never met exactly either.
             emit_constraint_tolerance(em, node, spec, motion, QuantityType.LinearVelocity)
             continue
         qty = resolve_constraint_quantity(em, spec, world_qtys)
@@ -241,7 +235,6 @@ def emit_constraints(
                 context_qty = context_qty.ref
             if context_qty is None and view.expr is None:
                 raise ValueError(f"constraint '{spec.name}' resolves to no world quantity")
-            # A platform's twist and wrench are context 3-vectors a solver writes.
             subspace = constraint_view_subspace(spec) if context_qty is not None and view.subspace else None
             if context_qty is not None:
                 if view.subspace is not None and context_subspace_kind(context_qty, str(view.subspace), axis) is not None:
@@ -254,7 +247,7 @@ def emit_constraints(
                     qty_node = emit_expr_leaf(em, tree, motion, "expr")
                 else:
                     expr_kind = infer(tree)
-                    # The downstream id is the last segment alone, so it carries the motion.
+                    # the downstream id is the last segment only
                     qty_node = URIRef(f"{spec.uri}/expr-{motion.name}-{spec.name}")
                     emit_op_tree(em, tree, motion, qty_node, qty_node)
                     em.graph.add((qty_node, RDF.type, QUDT_SCHEMA.Quantity))
@@ -270,7 +263,6 @@ def emit_constraints(
                 or subspace == "rotation"
                 or (subspace in {"position", "distance"} and view_form(spec) != ViewForm.DistanceBetween)
             ):
-                # The operand is coordinate plus component, not the relation poses over these frames share.
                 qty_node = view_node(em, view, motion)
             elif axis is None and ((subspace == "pose" and pose) or qty.type in JOINT_TYPES):
                 qty_node = URIRef(qty.uri)
@@ -283,7 +275,6 @@ def emit_constraints(
         em.graph.add((node, RDF.type, constraint_type_iri(scalar_t)))
         em.graph.add((node, CSTR.quantity, qty_node))
         if view.on is not None:
-            # The path is evaluated where the frame already is, so it is the reference.
             path = view.on.path.quantity
             path = path.ref if isinstance(path, ContextQuantityAlias) else path
             em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
@@ -308,8 +299,7 @@ def emit_constraints(
                 and reference_qty.type in {QuantityType.Pose, ReferenceGeneratorType.Path}
                 and subspace in {"position", "orientation"}
             ):
-                # A whole pose or path part is named by its component view: the pooled relation is
-                # the target's too, and naming it would state measured == reference.
+                # naming the pooled relation would state measured == reference
                 stated = emit_context_ref_view_node(em, reference_qty, subspace, None)
             profile_node = admittance_node = None
             profiled = em.profiled_controller_by_spec.get(spec)
@@ -327,7 +317,6 @@ def emit_constraints(
                 em.graph.add((op_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
                 em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, admittance.force, reference_qty)))
                 deadband_unit = DSL_UNITS[admittance.deadband_unit or "N"].iri
-                # (term, value, kind, unit) per parameter.
                 parameters = [
                     (ALGO_EXT.mass, "mass", admittance.mass, URI_QUDT_QK_MASS, QUDT_UNIT["KiloGM"]),
                     (ALGO_EXT.damping, "damping", admittance.damping, None, QUDT_UNIT["N-SEC-PER-M"]),
@@ -339,7 +328,6 @@ def emit_constraints(
                         QUDT_QKIND.LinearVelocity,
                         DSL_UNITS[admittance.max_velocity_unit or "m/s"].iri,
                     ),
-                    # The excursion bound saturates how far the yield travels.
                     (
                         ALGO_EXT["maximum-absolute-value"],
                         "max-excursion",
@@ -347,7 +335,6 @@ def emit_constraints(
                         URI_QUDT_QK_LENGTH,
                         DSL_UNITS[admittance.max_excursion_unit or "m"].iri,
                     ),
-                    # The deadband is an outside-band on the input force.
                     (CSTR["lower-threshold"], "lower-threshold", -float(admittance.deadband), QUDT_QKIND.Force, deadband_unit),
                     (CSTR["upper-threshold"], "upper-threshold", float(admittance.deadband), QUDT_QKIND.Force, deadband_unit),
                     (
@@ -413,7 +400,6 @@ def emit_velocity_profile_reference(
     op_node = declared_uri(f"profile-{spec.name}-{ctrl.name}", ctrl)
     em.graph.add((op_node, RDF.type, ALGO_EXT.VelocityProfile))
     em.graph.add((op_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
-    # (term, limit, suffix, kind) per authored limit; it starts from the constraint's own quantity.
     limits = [
         (ALGO_EXT["maximum-velocity"], profile.max_velocity, "max-velocity", QuantityType.LinearVelocity),
         (ALGO_EXT["maximum-acceleration"], profile.max_acceleration, "max-acceleration", QuantityType.LinearAcceleration),
@@ -532,7 +518,6 @@ def emit_motion_spec(em: Emission, motion: GuardedMotion) -> None:
         spec = item.constraint if isinstance(item, ConstraintAlias) else item
         if not spec.disabled:
             em.graph.add((motion_node, MOT["while"], URIRef(spec.uri)))
-    # A named group is one transition condition, which a monitor can target.
     for group in motion.until.constraints:
         if not isinstance(group, ConstraintGroup):
             continue

@@ -21,7 +21,6 @@ from motion_spec_dsl.classes.units import DSL_UNITS
 
 Vector = tuple[int, int, int, int, int]  # (mass, length, time, angle, current)
 
-# Every scalar kind an expression can produce, as its dimension exponents.
 DIMENSION_VECTOR: dict[QuantityType, Vector] = {
     QuantityType.Dimensionless: (0, 0, 0, 0, 0),
     QuantityType.PathParameter: (0, 0, 0, 0, 0),
@@ -42,7 +41,7 @@ DIMENSION_VECTOR: dict[QuantityType, Vector] = {
     QuantityType.Mass: (1, 0, 0, 0, 0),
 }
 
-# Several kinds share a vector; later entries win, so a product names the plain scalar.
+# later entries win: a product names the plain scalar
 _VECTOR_PRIORITY = (
     QuantityType.Position,
     QuantityType.Distance,
@@ -66,10 +65,8 @@ VECTOR_QUANTITY_TYPE: dict[Vector, QuantityType] = {
     DIMENSION_VECTOR[qty_type]: qty_type for qty_type in _VECTOR_PRIORITY
 }
 
-# Points and rotations, not scalars: `+`/`-` only between two of the same kind, never `*`/`/`.
 GEOMETRY_TYPES = {QuantityType.Position, QuantityType.Pose, QuantityType.Orientation}
 
-# Whole vector kinds that stay on their whole-quantity RDF operations, never in an expression.
 _UNSUPPORTED_CONTEXT_TYPES = {
     QuantityType.VelocityTwist,
     QuantityType.AccelerationTwist,
@@ -78,7 +75,6 @@ _UNSUPPORTED_CONTEXT_TYPES = {
     QuantityType.FreeVector,
 }
 
-# The kind of one component a bare axis (`<q>.x`) names on a 3-vector context quantity.
 VECTOR_COMPONENT_TYPE: dict[QuantityType, QuantityType] = {
     QuantityType.Direction: QuantityType.Dimensionless,
     QuantityType.FreeVector: QuantityType.Dimensionless,
@@ -177,7 +173,6 @@ def infer(expr, resolve=resolve_leaf) -> QuantityType:
     operand_types = [infer(operand, resolve) for operand in node.operands]
     first = operand_types[0]
     if node.op in ("add", "subtract"):
-        # A geometry kind collapses no spellings: every operand must be exactly the same kind.
         geometry = any(qty_type in GEOMETRY_TYPES for qty_type in operand_types)
         first_vector = DIMENSION_VECTOR.get(first)
         for other in operand_types[1:]:

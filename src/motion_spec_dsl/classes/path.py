@@ -114,7 +114,7 @@ class AdmittanceSpec:
         self.stiffness = const_value(stiffness)
         self.max_velocity = const_value(max_velocity)
         self.max_velocity_unit = max_velocity_unit
-        # Zero is "unbounded" for the excursion and "off" for the deadband.
+        # zero: unbounded excursion, deadband off
         self.max_excursion = abs(const_value(max_excursion)) if max_excursion else 0.0
         self.max_excursion_unit = max_excursion_unit
         self.deadband = abs(const_value(deadband)) if deadband else 0.0

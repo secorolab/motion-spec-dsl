@@ -55,7 +55,6 @@ SUBSPACE_ALIAS: dict[str, str] = {
     "torque": "torque",
 }
 
-# The subspace a view of a whole quantity reads, by the quantity's kind.
 WHOLE_QUANTITY_SUBSPACES = {
     WorldQuantityType.JointPosition: "joint-position",
     WorldQuantityType.JointVelocity: "joint-velocity",
@@ -72,7 +71,6 @@ COMMAND_TYPES = {
     SubSpace.Torque: QuantityType.Torque,
 }
 
-# A whole `.orientation` view keeps its raw token; only the per-axis form becomes "rotation".
 ANGULAR_SUBSPACES = {
     "orientation",
     "rotation",
@@ -101,9 +99,7 @@ class ControllerCommandRecord:
     controlled_axes: tuple[tuple[str, str], ...]
     is_force_command: bool
     is_posture_torque_command: bool
-    # A couple about an axis, not a joint torque; an angle view names no world quantity.
     is_moment_command: bool
-    # An impedance through inverse position kinematics: a torque on every joint of the chain.
     is_joint_impedance_command: bool = False
 
 
@@ -150,7 +146,6 @@ def controller_solver(handler: ConstraintHandler, controller: ControllerEntry | 
 
 def infer_command_type(subspace: SubSpace | str | None) -> QuantityType | None:
     """The command type a view subspace implies: linear or angular velocity, force, or torque."""
-    # A distance and every Table II expression is a length, so its command is linear.
     if subspace == "distance" or subspace in GEOMETRIC_DISTANCE_SUBSPACE.values():
         return QuantityType.LinearVelocity
     return COMMAND_TYPES.get(subspace)
@@ -174,7 +169,6 @@ def constraint_view_subspace(constraint: ConstraintSpecification) -> str | None:
             and (wrt := geo_prop(binary.left.props, GeometricPropKey.Wrt)) is not None
             and wrt == geo_prop(binary.right.props, GeometricPropKey.Of)
         ):
-            # The line rides the frame the point is measured against.
             op_type = BODY_LINE_DISTANCE_OP
         else:
             op_type = GEOMETRIC_DISTANCE_OPS.get(kinds)
@@ -212,13 +206,11 @@ def controller_command_record(
     raw_subspace = constraint.view.subspace
     axis = constraint.view.axis
     view_subspace = constraint_view_subspace(constraint)
-    # A distance view has no raw subspace: the resolved "distance" still infers a linear command.
     command_type = (
         resolved.command_type
         or infer_command_type(raw_subspace)
         or infer_command_type(view_subspace)
     )
-    # Through inverse position kinematics the law acts on the joints toward the solved posture.
     solver = controller_solver(resolved.parent, resolved)
     if (
         resolved.type == ControllerType.Impedance
@@ -238,7 +230,6 @@ def controller_command_record(
             is_moment_command=False,
             is_joint_impedance_command=True,
         )
-    # An impedance law commands through f_ext; the constrained subspace picks force or moment.
     if resolved.type == ControllerType.Impedance:
         command_type = (
             QuantityType.Torque if view_subspace in ANGULAR_SUBSPACES else QuantityType.Force
@@ -265,7 +256,7 @@ def controller_command_record(
             controlled_axes = (("angular", axis),) if axis is not None else ANGULAR_AXES
         elif view_subspace == "alignment":
             controlled_axes = ANGULAR_AXES
-            # The reference direction's own axis spins freely: its rotation-vector component is zero.
+            # the reference axis spins freely
             binary = constraint.view.binary
             if isinstance(binary, AngleBetweenView):
                 reference = binary.right

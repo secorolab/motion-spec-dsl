@@ -40,7 +40,6 @@ def validate_ros(model: Model) -> None:
     for server in servers:
         reference = server.goal_event
         location = get_location(server)
-        # A standalone event is the monitor's own: it never reaches the FSM.
         if reference.event is None:
             raise TextXSemanticError(
                 f"served action '{server.name}' names event '{reference.name}' -- no imported "

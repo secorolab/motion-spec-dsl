@@ -54,7 +54,6 @@ from motion_spec_dsl.classes.motion_spec import ContextDeclReference, GuardedMot
 from motion_spec_dsl.classes.path import ProfileSpec
 from motion_spec_dsl.classes.validation.common import motion_constraints
 
-# Resolved view subspaces whose command is a force, not a moment.
 _LINEAR_SUBSPACES = {"position", "distance", "linear", "linear-velocity"}
 _MOBILE_PLATFORM_QUANTITY_TYPE = {
     "VelocityComposition": "VelocityTwist",
@@ -75,7 +74,7 @@ def validate_handler_constraint_assembly(model: Model) -> None:
                     "world and spec quantities only",
                     **get_location(handler),
                 )
-        # An until group is assembled in its own right: a monitor may target the group.
+        # a monitor may target the until group
         items = [item for section in handler.motion.sections for item in section.constraints]
         assembled = {
             item.constraint if isinstance(item, ConstraintAlias) else item
@@ -158,7 +157,6 @@ def validate_handler_requirements(model: Model) -> None:
                     **location,
                 )
             if not aggregate_until:
-                # Monitoring a group covers every constraint inside it.
                 monitored = set()
                 for monitor in individual_until:
                     target = monitor.constraint.constraint
@@ -182,7 +180,6 @@ def validate_handler_requirements(model: Model) -> None:
                 "until constraints",
                 **get_location(aggregate_until[0]),
             )
-        # A when guard is monitored per constraint, or by one aggregate <motion.when> monitor.
         if any(isinstance(monitor.constraint, WhenMonitorRef) for monitor in handler.monitors):
             continue
         monitored = {monitor.constraint.constraint for monitor in individual}
@@ -242,7 +239,6 @@ def validate_commanded_quantity_is_measured(model: Model) -> None:
                 quantity.props, GeometricProps
             ):
                 continue
-            # A quantity with `ft-sensor` or `estimated-from` takes its value from there only.
             sources = [
                 pair.sensor or pair.agent
                 for pair in quantity.props.pairs
@@ -332,7 +328,6 @@ def validate_inverse_kinematics_solvers(model: Model) -> None:
                         f"{label} -- it commands joint motion, not torque",
                         **get_location(solver),
                     )
-        # What IPK solves for: a world pose's position and orientation held equal to one pose's.
         parts = collections.defaultdict(dict)
         for spec in flatten_constraint_items(handler.motion.while_.constraints):
             spec = spec.constraint if isinstance(spec, ConstraintAlias) else spec
@@ -504,14 +499,12 @@ def validate_controller_commands(model: Model) -> None:
                 continue
             if solver.algorithm == "CommandForwarding" and ctrl.type == ControllerType.FeedForward:
                 continue
-            # A platform builds a moment first, a chain a force first.
             moment = command.is_moment_command if platform else not command.is_force_command
             label = "moment" if moment else "force"
             if ctrl.apply_at is None:
                 raise TextXSemanticError(
                     f"{label} controller '{ctrl.name}' states no 'apply at <link>'", **location
                 )
-            # An expression states its own direction and frame: the gradient its terms share.
             expression = spec.view.expr is not None
             if platform and not moment and quantity is None and spec.view.binary is None and not expression:
                 stated = spec.view.quantity
@@ -525,7 +518,6 @@ def validate_controller_commands(model: Model) -> None:
                         **location,
                     )
                 quantity = stated
-            # A binary view's operands already state the frame its target is taken in.
             if quantity is not None and (
                 geo_prop(quantity.props, "as-seen-by") or geo_prop(quantity.props, "wrt")
             ) is None:

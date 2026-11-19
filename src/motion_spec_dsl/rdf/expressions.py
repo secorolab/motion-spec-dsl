@@ -63,9 +63,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
     QUDT_SCHEMA,
 )
 
-# The map subspace of a pose or path's whole position or orientation.
 _POSE_PART_SUBSPACES = {"position": MAP_EXT.position, "orientation": MAP_EXT.orientation}
-# (view type, map subspace) per (context quantity kind, subspace token).
 _COMPOSITE_PART_VIEWS = {
     (QuantityType.VelocityTwist, "linvel"): (MAP_EXT.VelocityTwistCoordinateView, MAP["linear-velocity"]),
     (QuantityType.VelocityTwist, "angvel"): (MAP_EXT.VelocityTwistCoordinateView, MAP["angular-velocity"]),
@@ -147,7 +145,6 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     if scalar_kind is None:
         return URIRef(quantity.uri)
     pose_part = quantity.type in POSE_KINDS and subspace in _POSE_PART_SUBSPACES
-    # A bare axis names a component of a 3-vector: only the axis link tells it apart.
     if subspace is None:
         view_type, view_subspace = None, None
     elif pose_part:
@@ -165,7 +162,6 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
         and position.ref is None
         and any(element.ref is not None for element in position.coords.values)
     ):
-        # A pose stated coordinate-wise already names this axis: its literal or the quantity it references.
         element = dict(zip(("x", "y", "z"), position.coords.values))[axis]
         if element.ref is not None:
             return emit_context_ref_node(em, element.ref, quantity, axis)
@@ -175,7 +171,6 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     view_target = node
     component_coord = None
     if pose_part and axis is None:
-        # A pose stated coordinate-wise owns its parts; a snapshot or reference borrows its source's.
         owns_parts = isinstance(quantity.value, (PoseCoordinate, ConfigValue))
         component_coord = em.pose_parts[(URIRef(quantity.uri), subspace)] if owns_parts else super_node
         if (component_coord, subspace) in em.component_views:
@@ -216,9 +211,7 @@ def emit_context_ref_node(
             QUDT_KIND_BY_QUANTITY_TYPE.get(kind) or QUDT_QKIND[kind],
             DSL_UNITS[ref.bare.unit].iri,
         )
-    # An expression leaf takes this path too, and has no expression of its own.
     if isinstance(ref, ContextRef) and ref.expr is not None:
-        # A parenthesized expression in a reference slot is a quantity the consuming declaration owns.
         tree = op_tree(ref.expr)
         if not isinstance(tree, QOpNode):
             return emit_expr_leaf(em, tree, owner, suffix)
@@ -276,7 +269,6 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
                 return None
             emit_direction_coordinate(em, name, frame, AXIS_VECTORS[str(node.axis)])
             return name
-        # A derived scalar's view publishes its gradient; a body-fixed line also its angular term.
         derived = derived_scalar_spec(em, quantity)
         gradient_id = gradient_scalar_id(derived_scalar_quantity(em, quantity, world_qtys), derived)
         plan = em.plans.get(derived)
@@ -298,7 +290,7 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
         for operand, operand_path in zip(node.operands, operand_paths)
     ]
     if node.op == "multiply":
-        # The product rule: each moved factor's gradient, scaled by every other factor.
+        # product rule
         terms = [
             vector_op(
                 em,
@@ -311,7 +303,6 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
             if gradient is not None
         ]
     elif node.op == "divide" and gradients[0] is not None:
-        # Validation keeps a moved term out of the divisor.
         terms = [
             vector_op(
                 em,

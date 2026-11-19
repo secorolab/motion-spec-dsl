@@ -189,7 +189,6 @@ def emit_world_quantities(em: Emission, world_qtys: dict[str, WorldQuantity]) ->
             continue
         node = URIRef(qty.uri)
         props = qty.props
-        # What the run observes, as opposed to what the model states.
         em.graph.add((node, RDF.type, SOSA.ObservableProperty))
         if qty.type == WorldQuantityType.Pose:
             em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
@@ -246,7 +245,6 @@ def emit_world_quantities(em: Emission, world_qtys: dict[str, WorldQuantity]) ->
                     QUDT_UNIT.UNITLESS,
                 )
                 em.graph.add((observer, EST["filter-constant"], filter_constant))
-            # The tare samples what the source reads unloaded, on each named occurrence.
             for event in geo_prop_events(props, "re-tare-on"):
                 schedule_node = URIRef(f"{node}-retare-{event.name}-schedule")
                 em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_AFTER_EVT))
@@ -296,7 +294,6 @@ def emit_context_composite_metadata(em: Emission, node: URIRef, quantity: Contex
         em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
         emit_combined_pose_coordinate(em, node, emit_declared_pose_frame_metadata(em, node, quantity))
         return
-    # A snapshot or reference with no frames of its own is stated in its source's.
     props, owner = quantity.props, quantity
     if props is None and isinstance(quantity.value, (SnapshotValue, ReferenceValue)):
         source = quantity.value.source.quantity
@@ -368,7 +365,6 @@ def emit_coordinate_components(
 
     UNIT is the authored one, never rescaled; None means dimensionless, as a quaternion's.
     """
-    # A wrench is its own container for both subspaces; its unit pair is the caller's.
     if unit is not None and container_node != superobject:
         em.graph.remove((container_node, QUDT_SCHEMA.unit, None))
         em.graph.add((container_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
@@ -438,7 +434,7 @@ def emit_pose_parts(
         (position_node, position_relation, MAP_EXT.position, "position"),
         (orientation_node, orientation_relation, MAP_EXT.orientation, "orientation"),
     ):
-        # Named from this quantity: the relation pools by frame pair, and each pose needs its view.
+        # relations pool by frame pair: each pose needs its own view
         view = URIRef(f"{node}-{label}-view")
         emit_view(em, view)
         em.graph.add((view, RDF.type, MAP_EXT.PoseCoordinateView))
@@ -461,7 +457,6 @@ def emit_context_quantities(
                 path_type = GEOM_PATH.LinearPath
                 inputs = [("start", GEOM_PATH.start, value.lerp.start), ("goal", GEOM_PATH.goal, value.lerp.goal)]
                 start = value.lerp.start.quantity
-                # Start and goal share their kind.
                 value_kind = QUDT_KIND_BY_QUANTITY_TYPE.get(start.type) if start is not None else None
             elif value.circle is not None:
                 path_type, value_kind = GEOM_PATH.Circle, URI_GEOM_TYPE_POSE
@@ -504,7 +499,6 @@ def emit_context_quantities(
                 em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
                 pose_relation = emit_declared_pose_frame_metadata(em, reference, quantity)
                 if pose_relation is None:
-                    # The one frame tuple the path's pose endpoints share.
                     endpoint, frames = next(
                         (endpoint, frames)
                         for endpoint in path_pose_endpoints(quantity)
@@ -528,15 +522,12 @@ def emit_context_quantities(
             as_seen_by_name = geo_prop(quantity.props, "as-seen-by") or geo_prop(quantity.props, "wrt")
             as_seen_by = owned_uri(em, as_seen_by_name, quantity)
             em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
-            # A direction is itself the structural unit vector a line or plane names.
             em.graph.add((node, RDF.type, GEOM_ENT.UnitVector))
             if not isinstance(value, DirectionBetween):
                 vector = tuple(float(e.value) for e in value.coords.values) if isinstance(value, VectorXYZ) else None
                 emit_direction_coordinate(em, node, as_seen_by, vector)
                 continue
             emit_direction_coordinate(em, node, as_seen_by)
-            # The pose relating the two frames is the model's to declare: normalizing its translation
-            # is the direction.
             pose = existing_world_pose(world_qtys, str(value.to_frame.uri), str(value.from_frame.uri))
             op_node = declared_uri("compute-direction", quantity)
             em.graph.add((op_node, RDF.type, GEOM_OP.PoseToDirection))
@@ -553,7 +544,6 @@ def emit_context_quantities(
             em.graph.add((node, URI_GEOM_PRED_ORIGIN, frame_origin(em, frame)))
             em.graph.add((node, GEOM_EXT.normal if is_plane else GEOM_EXT.direction, vector_node))
             continue
-        # A profile's or an admittance's op is emitted where a constraint binds it.
         if quantity.type in (ReferenceGeneratorType.VelocityProfile, ReferenceGeneratorType.Admittance):
             if isinstance(value, (ProfileSpec, AdmittanceSpec)):
                 em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
@@ -561,7 +551,6 @@ def emit_context_quantities(
                 em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT["M-PER-SEC"]))
             continue
         if isinstance(value, SampledValue):
-            # The number is drawn per generation downstream.
             if quantity.type == QuantityType.Duration:
                 em.graph.add((node, RDF.type, TIME.Duration))
                 qkind = NS_MM_QUDT_QTY["Time"]
@@ -576,8 +565,7 @@ def emit_context_quantities(
             emit_duration_measure(em, node, value)
             continue
         if isinstance(value, ConfigValue):
-            # Stated in the deployment's config file under its schema:identifier key; the file is
-            # read once, so the declaration must be a shared one.
+            # the config file is read once: the declaration must be shared
             em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
             em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
             em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
@@ -595,7 +583,6 @@ def emit_context_quantities(
             angle_unit = orientation.euler.unit if orientation.euler is not None else "rad"
             em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[angle_unit].iri))
             pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
-            # A pose stating no frames takes those `pose_frame_source` finds; validation ensures there are some.
             if pose_relation is None:
                 frames = pose_frame_source(quantity, constraints, world_qtys)
                 frame_nodes = tuple(owned_uri(em, name, frames[1]) for name in frames[0])
@@ -604,7 +591,6 @@ def emit_context_quantities(
                     em, node, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
                 )
             position_node, orientation_node = emit_pose_parts(em, node, quantity, pose_relation, orientation)
-            # A part stated by reference takes its value from the referenced part, as a scalar does.
             for part, ref, part_node in (
                 ("position", position.ref, position_node),
                 ("orientation", orientation.ref if orientation.relative is None else None, orientation_node),
@@ -631,7 +617,7 @@ def emit_context_quantities(
                 of_frame, _wrt_frame, base_as_seen_by = pose_frame_names(base)
                 of_frame_node = owned_uri(em, of_frame, base)
                 base_as_seen_by_node = owned_uri(em, base_as_seen_by, base)
-                # Bound to the pose itself: the backend reads the composed rotation off the frame.
+                # the backend reads the composed rotation off the frame
                 em.graph.add((orientation_node, GEOM_REL.of, of_frame_node))
                 em.graph.add((orientation_node, GEOM_COORD["as-seen-by"], base_as_seen_by_node))
                 if relative.frame is not None:
@@ -643,9 +629,7 @@ def emit_context_quantities(
                 delta_node = URIRef(f"{quantity.uri}.orientation-delta")
                 em.graph.add((delta_node, RDF.type, QUDT_SCHEMA.Quantity))
                 emit_orientation_type(em, delta_node, relative)
-                # The base is never decomposed. The delta's basis decides the order: intrinsic Euler
-                # angles turn in the base's body frame (base * delta), extrinsic ones in its reference
-                # basis (delta * base).
+                # intrinsic: base * delta; extrinsic: delta * base
                 in1, in2 = (base_node, delta_node) if delta_basis == of_frame_node else (delta_node, base_node)
                 composition = URIRef(f"{quantity.uri}.orientation-composition")
                 em.graph.add((composition, RDF.type, GEOM_OP_EXT.ComposeOrientation))
@@ -730,20 +714,18 @@ def emit_context_quantities(
             em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
             continue
         if isinstance(value, SnapshotValue):
-            # A snapshot derives from another quantity: no sosa:Observation, which needs a sensor.
+            # no sosa:Observation: that needs a sensor
             source_view = view_node(em, value.source, quantity)
             tree = op_tree(value)
             snap_source = source_view
             if isinstance(tree, QOpNode):
-                # Owned by this quantity's IRI: two motions' same-named quantities keep their ops apart.
+                # two motions' same-named quantities keep their ops apart
                 out_node = URIRef(f"{node}-{tree.op}-out")
                 emit_op_tree(em, tree, quantity, out_node, out_node)
                 em.graph.add((out_node, RDF.type, QUDT_SCHEMA.Quantity))
-                # A pose's kind and unit pair come with its geometry below.
                 if quantity.type != QuantityType.Pose:
                     emit_quantity_kind(em, out_node, QUDT_KIND_BY_QUANTITY_TYPE[quantity.type])
                     em.graph.add((out_node, QUDT_SCHEMA.unit, kind_unit))
-                # A position or pose offset keeps its source's frames; a scalar offset stays scalar.
                 if quantity.type in {QuantityType.Position, QuantityType.Pose}:
                     emit_snapshot_geometry_metadata(em, out_node, quantity)
                 snap_source = out_node
@@ -775,7 +757,6 @@ def emit_context_quantities(
                     ("torque", value.torque, value.torque_unit, RBDYN_COORD.torque, QuantityType.Torque),
                     ("force", value.force, value.force_unit, RBDYN_COORD.force, QuantityType.Force),
                 )
-            # The container's unit pair says which scale its subspace numbers are on.
             em.graph.remove((node, QUDT_SCHEMA.unit, None))
             for _label, _coords, unit, _predicate, _kind in subspaces:
                 em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
@@ -795,7 +776,6 @@ def emit_context_quantities(
                     em, container, node, coords, ["x", "y", "z"], kind, MAP[label], unit, quantity, f"{quantity.uri}.{label}"
                 )
             continue
-        # A scalar the run computes: its ops are emitted when something first asks for it.
         if isinstance(value, DerivedScalarValue):
             em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
             em.derived_scalar_declarations.append((quantity, node))

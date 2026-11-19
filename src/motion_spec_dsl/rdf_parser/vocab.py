@@ -338,9 +338,7 @@ class GEOM_OP_EXT(DefinedNamespace):
     PathEvaluator: URIRef
     PathTangentFrame: URIRef
     TwistToLinearVelocityAlong: URIRef
-    # Table IIa: in1/in2 are pose coordinates for the point-primitive ops below, but
-    # direction coordinates for the line-line pair -- same asymmetric reuse of in1/in2 the
-    # AngleGradientFromDirections/RotationVectorFromDirections ops already establish.
+    # in1/in2: pose coords for point ops, direction coords for line-line
     PointPlaneToLinearDistance: URIRef
     PointLineToLinearDistance: URIRef
     PointOnLineProjection: URIRef
@@ -715,8 +713,6 @@ class SLV_EXT(DefinedNamespace):
     _NS = Namespace(f"{URI_SECORO_MM}/task/solver-specification#")
 
 
-# The SHACL files constraining each vocabulary's terms: a generated graph is checked against the
-# shapes of every vocabulary it uses.
 SHAPES = {
     ALGO_EXT: (
         f"{URI_SECORO_MM}/algorithm-extension.shacl.ttl",

@@ -47,25 +47,18 @@ class Emission:
             if isinstance(spec, ToleranceDefaults)
             for entry in spec.defaults
         }
-        # One plan per constraint, of whichever kind its view is.
         self.plans: dict[ConstraintSpecification, Any] = {}
         self.derived_scalars: dict[Any, Any] = {}
-        # A derived scalar's view, held by a constraint so the plan builders take it as one.
         self.derived_specs: dict[Any, ConstraintSpecification] = {}
         self.derived_scalar_declarations: list[tuple[Any, URIRef]] = []
-        # A pose coordinate's (of, wrt, as-seen-by) frame nodes.
         self.frame_coords: dict[URIRef, tuple[URIRef, URIRef, URIRef]] = {}
-        # (coordinate, domain) -> its relation; relations pool by frame pair, so only this says
-        # which coordinate's component a relation stands for.
+        # relations pool by frame pair
         self.component_relations: dict[tuple[URIRef, str], URIRef] = {}
-        # (coordinate, domain) -> the view a constraint operand names for that component.
         self.component_views: dict[tuple[URIRef, str], URIRef] = {}
         self.config_resource: URIRef | None = None
         self.controller_by_spec: dict[ConstraintSpecification, Any] = {}
         self.profiled_controller_by_spec: dict[ConstraintSpecification, Any] = {}
-        # A constraint's ReferencePlan, recorded by the constraint emitter before its handler runs.
         self.reference_plans: dict[Any, Any] = {}
-        # The context quantities a controller drives: an expression among them needs its gradient.
         self.driven_quantities: set[Any] = set()
         for handler in self.handlers:
             for item in handler.controllers:
@@ -76,7 +69,6 @@ class Emission:
                     self.profiled_controller_by_spec.setdefault(spec, controller)
                 driven = spec.view.quantity
                 self.driven_quantities.add(driven.ref if isinstance(driven, ContextQuantityAlias) else driven)
-        # A controlled expression's gradient, by the node the expression computes into.
         self.expression_plans: dict[URIRef, Any] = {}
         self.emitted_bands: set[URIRef] = set()
         self.emitted_distance_ops: set[str] = set()
@@ -85,13 +77,10 @@ class Emission:
         self.emitted_norm_ops: set[URIRef] = set()
         self.emitted_views: set[URIRef] = set()
         self.emitted_pose_parts: set[URIRef] = set()
-        # (stated pose, "position" | "orientation") -> the part's coordinate.
         self.pose_parts: dict[tuple[URIRef, str], URIRef] = {}
-        # A path's reference: the pose or value it carries at its parameter.
         self.path_references: dict[Any, URIRef] = {}
-        # A followed path's (parameter, along-path speed) nodes.
         self.followed_paths: dict[Any, tuple[URIRef, URIRef]] = {}
-        # (op tree stem, DFS path) -> the node that interior operand computes into.
+        # (op tree stem, DFS path) -> operand output node
         self.operand_outputs: dict[tuple[URIRef, str], URIRef] = {}
         self.linear_distance_relations: dict[tuple[str, str], URIRef] = {}
         self.angular_distance_relations: dict[tuple[str, str], URIRef] = {}
@@ -130,7 +119,7 @@ def declared_uri(name: str, declaration: Any) -> URIRef:
 
 def emit_quantity_kind(em: Emission, node: URIRef, qkind: URIRef) -> None:
     """Link NODE's kind; a structural kind is a class too, a QUDT kind an individual."""
-    # The angle shapes state kind membership with sh:class.
+    # angle shapes check kinds with sh:class
     if not str(qkind).startswith(QKIND_PREFIXES) or qkind == QUDT_QKIND.PlaneAngle:
         em.graph.add((node, RDF.type, qkind))
     em.graph.add((node, QUDT_SCHEMA.hasQuantityKind, qkind))

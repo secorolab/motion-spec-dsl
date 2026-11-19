@@ -37,7 +37,6 @@ def emit_ros_subscription(em: Emission, subscription: RosSubscriptionDecl) -> No
     em.graph.add((node, RDF.type, ROS.Topic))
     em.graph.add((node, ROS["channel-name"], Literal(subscription.channel_name)))
     em.graph.add((node, ROS["type-name"], Literal(subscription.type_name)))
-    # Where in a detection the pose sits; an image carries none.
     if subscription.pose_path is not None:
         em.graph.add((node, ROS["field-path"], Literal(subscription.pose_path)))
     if subscription.observed is not None:
@@ -57,7 +56,6 @@ def emit_ros_standing_pub(em: Emission, standing: RosStandingPub) -> None:
     em.graph.add((node, RDF.type, ROS.Topic))
     em.graph.add((node, ROS["channel-name"], Literal(standing.topic.channel_name)))
     em.graph.add((node, ROS["type-name"], Literal(standing.topic.type_name)))
-    # Each entry is a quantity stated whole, and the entity it is about when a message carries several.
     for index, entry in enumerate(standing.entries):
         row = URIRef(f"{topic_uri}.e{index}")
         em.graph.add((node, RDFS.member, row))
@@ -81,7 +79,6 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
     """The deployment: its scene, control period, config resource, and the systems it deploys."""
     node = URIRef(context.uri)
     em.graph.add((node, RDF.type, EXEC.ExecutionContext))
-    # Arranging equipment for a purpose is what SSN calls a deployment.
     em.graph.add((node, RDF.type, SSN.Deployment))
     simulation = context.platform.kind == "simulation"
     em.graph.add((node, RDF.type, EXEC.Simulation if simulation else EXEC.RealWorld))
@@ -93,14 +90,12 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         path = Path(context.config).expanduser()
         root = None
         if not path.is_absolute():
-            # A relative path is written beside the file declaring it.
             declared_in = add_file_entity(em.graph, None, get_model(context)._tx_filename)
             root = em.graph.value(declared_in, PROV.atLocation)
         config = add_file_entity(em.graph, root, path)
         em.graph.add((node, PROV.wasDerivedFrom, config))
         em.config_resource = config
     if simulation:
-        # The simulator is software with a name, and it answers for every agent the scene declares.
         simulator = context.namespace[context.platform.name.lower()]
         em.graph.add((simulator, RDF.type, SOSA.Platform))
         em.graph.add((simulator, SDO.name, Literal(context.platform.name)))
@@ -108,9 +103,7 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         for modelled_agent in context.scene.modelled_agns:
             em.graph.add((node, SSN.deployedSystem, URIRef(modelled_agent.agn.uri)))
         return
-    # On hardware each element has its own device: a system this context owns, realizing the element.
     for binding in context.platform.devices:
-        # The dotted name the model refers to it by; a sensor's host agent is enough.
         parts, element = [], binding.target
         while element is not None and getattr(element, "name", None):
             parts.append(element.name)

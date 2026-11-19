@@ -58,7 +58,6 @@ class RosSubscriptionDecl(NamedNamespaceObject):
         self.pose_container = pose_container
         self.observed = observed
         self.cameras = cameras
-        # A camera's images carry no pose.
         self.pose_path = f"{pose_container}.{pose_field}" if pose_field and pose_container else None
 
 

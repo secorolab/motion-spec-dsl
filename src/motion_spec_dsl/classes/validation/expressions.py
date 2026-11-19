@@ -33,7 +33,6 @@ from motion_spec_dsl.classes.dimensions import DimensionError, infer, same_scala
 from motion_spec_dsl.classes.motion_spec import Model
 from motion_spec_dsl.classes.views import leaf_gradient
 
-# Geometry is stated through map views of its components, never aliased whole.
 _GEOMETRIC_TYPES = {
     QuantityType.Pose,
     QuantityType.Position,
@@ -47,7 +46,6 @@ _GEOMETRIC_TYPES = {
 
 def validate_expression_dimensions(model: Model) -> None:
     """Every expression must type-check, and a declared quantity must be what it infers."""
-    # (expression, object it is reported on, the quantity whose declared kind it must match)
     expressions = []
     for quantity in get_children_of_type(ContextQuantity, model):
         if isinstance(quantity, ContextQuantityAlias):
@@ -138,7 +136,6 @@ def validate_controlled_expressions(model: Model) -> None:
             quantity = view.quantity
             if isinstance(quantity, ContextQuantityAlias):
                 quantity = quantity.ref
-            # A snapshot holds a sampled value rather than tracking one.
             if view.expr is not None:
                 tree = op_tree(view.expr)
             elif isinstance(quantity, ContextQuantity) and isinstance(quantity.value, ReferenceValue):

@@ -66,7 +66,6 @@ from motion_spec_dsl.rdf_parser.vocab import (
     RBDYN_ENT,
 )
 
-# Views of a whole quantity: the quantity itself names it.
 _WHOLE_VIEW_TYPES = {
     WorldQuantityType.Pose,
     WorldQuantityType.VelocityTwist,

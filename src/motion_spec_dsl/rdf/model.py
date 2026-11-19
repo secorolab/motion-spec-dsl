@@ -70,7 +70,7 @@ class ROS(DefinedNamespace):
     _NS = Namespace("https://index.ros.org/p/")
 
 
-# comp-rob2b's relation/coordinate split: (<Domain>Reference, <Domain>Coordinate, of-<domain>, relation).
+# (<Domain>Reference, <Domain>Coordinate, of-<domain>, relation)
 GEOM_DOMAIN_SPLIT: dict[str, tuple[URIRef, URIRef, URIRef, URIRef]] = {
     "position": (
         URI_GEOM_TYPE_POSITION_REF,
@@ -197,8 +197,7 @@ CSTR_TYPE_NAME: dict[Any, str] = {
     QuantityType.PlaneAngle: QuantityType.Angle,
 }
 
-# Constraint types not named `cstr:{Type}Constraint`: a length or distance is comp-rob2b's
-# LinearDistanceConstraint, an angle or orientation the secorolab extension's.
+# types not named cstr:{Type}Constraint
 CONSTRAINT_TYPE_OVERRIDE: dict[Any, tuple[Any, str]] = {
     QuantityType.Length: (CSTR, "LinearDistanceConstraint"),
     QuantityType.Distance: (CSTR, "LinearDistanceConstraint"),
@@ -206,7 +205,7 @@ CONSTRAINT_TYPE_OVERRIDE: dict[Any, tuple[Any, str]] = {
     QuantityType.Orientation: (CSTR_EXT, "OrientationConstraint"),
 }
 
-# Quantity kinds are individuals, not classes, unlike structural kinds such as geom-rel:Pose.
+# quantity kinds are individuals, not classes
 QKIND_PREFIXES = (str(QUDT_QKIND), str(QKIND_EXT))
 
 CONTEXT_COMPOSITE_WORLD_TYPE: dict[QuantityType, WorldQuantityType] = {

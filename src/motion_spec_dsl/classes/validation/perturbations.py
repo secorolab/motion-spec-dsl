@@ -44,7 +44,6 @@ def validate_perturbations(model: Model) -> None:
             for ref, expected, role in slots:
                 if ref is None:
                     continue
-                # An inline window is a duration too; every other slot names a declared quantity.
                 if expected == QuantityType.Duration and ref.bare is not None:
                     if ref.bare.unit not in ("s", "ms"):
                         raise TextXSemanticError(

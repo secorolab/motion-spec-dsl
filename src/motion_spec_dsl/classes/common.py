@@ -30,7 +30,7 @@ class IHasNamespaceDeclare:
 class NamedNamespaceObject:
     """A named DSL object whose IRI is its parent's namespace plus its parent's and its own name."""
 
-    # An alias may read this IRI before textX has initialized the object.
+    # aliases may read this before textX init
     _uri: URIRef | None = None
 
     def __init__(self, parent, name: str) -> None:

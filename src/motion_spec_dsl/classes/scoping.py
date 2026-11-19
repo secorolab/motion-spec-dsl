@@ -39,7 +39,7 @@ class SceneRefProvider(InstancedRefScopeProvider):
         models = list(model._tx_model_repository.all_models)
         if not any(m is model for m in models):
             models.append(model)
-        # Template internals are blueprints: instances carry the world identity.
+        # instances, not template internals, carry world identity
         matched_nodes = [
             node
             for loaded in models

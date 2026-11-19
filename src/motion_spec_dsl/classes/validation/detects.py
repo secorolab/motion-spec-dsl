@@ -15,7 +15,6 @@ from motion_spec_dsl.classes.ros import RosSubscriptionDecl
 
 def validate_detects(model: Model) -> None:
     """Reject a detect target with no world pose, a second producer of a pose, and foreign acts."""
-    # A scene entity's world pose, by the entity's identity.
     subjects = {}
     for quantity in get_children_of_type(WorldQuantity, model):
         if quantity.type != WorldQuantityType.Pose or not isinstance(quantity.props, GeometricProps):

@@ -37,7 +37,6 @@ def const_value(node) -> float:
         if node.group is not None:
             return const_value(node.group)
         return math.pi if node.pi else float(node.value)
-    # ConstExpr and ConstTerm: a head and (op, operand) steps.
     value = const_value(node.head)
     for step in node.tail:
         value = CONST_OPS[step.op](value, const_value(step.operand))

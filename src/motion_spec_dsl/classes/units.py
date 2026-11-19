@@ -18,9 +18,8 @@ class DslUnit(NamedTuple):
     """What one unit token names: its QUDT unit, the kinds it serves, and its dimension."""
 
     iri: Any
-    # QUDT hasQuantityKind (v3.5.2); Distance and PositionVector by their skos:broader Length.
     kinds: set
-    # (mass, length, time, angle, current) exponents; None where no kind names the dimension.
+    # None if no kind names the dimension
     vector: tuple[int, int, int, int, int] | None
 
 

@@ -30,7 +30,6 @@ def record_generation(document: Dataset, model: Model, graph_id: URIRef, started
     bundle = document.graph(bundle_id)
     roots: dict[Path, URIRef] = {}
     sources = add_model_prov(bundle, model, roots=roots)
-    # A deployment config is an authored input, stated relative to the model naming it.
     for spec in model.specs:
         if isinstance(spec, ExecutionContext) and spec.config:
             config = Path(get_model(spec)._tx_filename).parent / Path(spec.config).expanduser()

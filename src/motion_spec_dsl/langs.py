@@ -262,7 +262,7 @@ def motion_spec_metamodel():
     """The textX metamodel for the motion-spec DSL, with its scope providers and validation."""
     metamodel = metamodel_from_file(GRAMMAR_PATH, autokwd=True, classes=LANGUAGE_CLASSES)
     metamodel.register_scope_providers({"*.*": SceneRefProvider()})
-    # Fill imported scene instance trees before anything walks scene objects.
+    # before anything walks scene objects
     metamodel.register_model_processor(build_instance_trees)
     metamodel.register_model_processor(validate_model)
     return metamodel

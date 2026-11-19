@@ -95,10 +95,10 @@ class GeometricDistancePlan:
     pose: str | None
     diff_in1: str | None
     diff_in2: str | None
-    # The point's origin Point (ops 1-3), or the two lines (ops 4-5).
+    # point origin (ops 1-3) or the two lines (ops 4-5)
     relation_a: str
     relation_b: str
-    # The point's reference frame (ops 1-3), or the shared direction frame (ops 4-5).
+    # point frame (ops 1-3) or shared direction frame (ops 4-5)
     gradient_frame: str
     target: WorldQuantity
 
@@ -168,8 +168,6 @@ def distance_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Di
     start_frame = pose_frame_names(start)[0]
     end_frame = pose_frame_names(end)[0]
     target = constraint_carrier(spec, world_qtys)
-    # The Point is the frame's origin: a live pose and its snapshot share it, and the PROV
-    # selection, not the Point, tells which coordinate each endpoint names.
     relation_a = str(frame_origin(em, owned_uri(em, start_frame, start)))
     relation_b = str(frame_origin(em, owned_uri(em, end_frame, end)))
     plan = DistancePlan(start, end, target, relation_a, relation_b)
@@ -215,7 +213,6 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     if isinstance(primitive_direction, ContextQuantityAlias):
         primitive_direction = primitive_direction.ref
     if op_type in ("LineLineToLinearDistance", "LineOnLineProjection"):
-        # A line-line op differences the two line origins through a PoseDiffEvaluator.
         line_a = a_ref.ref if isinstance(a_ref, ContextQuantityAlias) else a_ref
         dir_a = geo_prop_value(line_a.props, GeometricPropKey.Along)
         dir_a = dir_a.ref if isinstance(dir_a, ContextQuantityAlias) else dir_a
@@ -228,7 +225,6 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         em.graph.add((diff_op, GEOM_OP.in1, URIRef(origin_a.uri)))
         em.graph.add((diff_op, GEOM_OP.in2, URIRef(origin_b.uri)))
         em.graph.add((diff_op, GEOM_OP.out, pose_diff))
-        # The shape the PoseDiffEvaluator function writes into.
         point_node = declared_uri(f"point-{stem}-origin", motion)
         em.graph.add((point_node, RDF.type, GEOM_ENT.Point))
         em.graph.add((pose_diff, RDF.type, GEOM_COORD.PoseDifferenceCoordinate))
@@ -257,7 +253,6 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     point = distance_operand(a_ref, world_qtys)
     point_of, point_wrt, _ = pose_frame_names(point)
     primitive_frame = geo_prop(primitive.props, "of")
-    # A line riding the point's measurement frame has that frame's origin, so no pose to read.
     body_line = op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt
     origin = None if body_line else existing_world_pose(world_qtys, primitive_frame, point_wrt)
     plan = GeometricDistancePlan(

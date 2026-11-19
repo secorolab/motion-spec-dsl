@@ -418,8 +418,6 @@ def path_pose_endpoints(quantity) -> tuple:
     return tuple(ref.quantity for ref in refs if ref.quantity is not None)
 
 
-# The constraint-view subspace each geometric operator's coordinate is read through. Every one is
-# a length, signed or not.
 GEOMETRIC_DISTANCE_SUBSPACE: dict[str, str] = {
     "PointPlaneToLinearDistance": "point-plane-distance",
     "PointLineToLinearDistance": "point-line-distance",
@@ -467,7 +465,6 @@ def scalar_type(quantity: WorldQuantity, subspace: str, axis: str | None):
     return WORLD_SUBSPACE_SCALAR_TYPES.get((quantity.type, subspace), subspace)
 
 
-# Vector views a norm applies to, and the kind of their length.
 NORM_SCALAR_TYPES = {
     QuantityType.Position: QuantityType.Distance,
     QuantityType.LinearVelocity: QuantityType.LinearVelocity,
@@ -493,8 +490,7 @@ GEOMETRIC_OPERAND_KINDS = {
 }
 
 
-# Table II distance/projection operators by (first, second) operand kind. Line-line order is no
-# key: `in1`/`in2` decide whether `LineOnLineProjection` computes s1 or s2.
+# line-line order is no key: in1/in2 pick s1 or s2
 GEOMETRIC_DISTANCE_OPS: dict[tuple[str, str], str] = {
     ("point", "plane"): "PointPlaneToLinearDistance",
     ("point", "line"): "PointLineToLinearDistance",
@@ -504,18 +500,14 @@ GEOMETRIC_PROJECTION_OPS: dict[tuple[str, str], str] = {
     ("point", "line"): "PointOnLineProjection",
     ("line", "line"): "LineOnLineProjection",
 }
-# Unsigned magnitudes: no derivative at zero.
+# unsigned: no derivative at zero
 UNSIGNED_GEOMETRIC_DISTANCE_OPS = {"PointLineToLinearDistance", "PointBodyLineToLinearDistance"}
 
-# A line riding the point's measurement frame takes no origin pose, and its gradient has an
-# angular half: tilting the axis sweeps it across the point.
 BODY_LINE_DISTANCE_OP = "PointBodyLineToLinearDistance"
 
-# The relation each operator's coordinate is `of`; a distance and its projection share one.
 GEOMETRIC_DISTANCE_RELATION: dict[str, str] = {
     "PointPlaneToLinearDistance": "PointPlaneDistance",
     "PointLineToLinearDistance": "PointLineDistance",
-    # comp-rob2b's collinearity relation: the body-line case is the paper's collinearity constraint.
     "PointBodyLineToLinearDistance": "PointLineCollinearity",
     "PointOnLineProjection": "PointLineDistance",
     "LineLineToLinearDistance": "LineLineDistance",
@@ -657,18 +649,16 @@ class View:
         self.expr = expr
         self.quantity = quantity
         self.selector = selector
-        # On-path and norm views still select a subspace of a world quantity.
         if on is not None:
             self.quantity = on.moved
             self.selector = on.selector
         if norm is not None:
             self.quantity = norm.quantity
             self.selector = norm.selector
-        # textX may initialize the selector after this view.
+        # textX may init the selector after this view
         selector = self.selector
         self.subspace = SubSpace(selector.subspace) if selector and selector.subspace else None
         self.axis = Axis(selector.axis) if selector and selector.axis else None
-        # Driving along a path and guarding progress along it act on the tangent speed.
         if moving is not None or progress is not None:
             self.subspace = SubSpace.LinVel
 

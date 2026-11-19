@@ -102,7 +102,6 @@ def emit_force_command_wrench(
     constrained = em.graph.value(URIRef(spec.uri), CSTR.quantity)
     expression = em.expression_plans.get(constrained)
     if expression is not None:
-        # An expression pushes along its own gradient, from the frame its terms share.
         as_seen_by, direction_node, point_node = expression.frame, expression.gradient, expression.frame
     else:
         as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
@@ -113,12 +112,10 @@ def emit_force_command_wrench(
             emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         else:
             direction_node = owned_uri(em, gradient_scalar_id(qty, spec), motion)
-        # The force acts where the constrained quantity is taken: its `of` frame.
         of_name = geo_prop(qty.props, "of")
         point_node = owned_uri(em, of_name, qty) if of_name is not None else as_seen_by
     position_node = declared_uri(f"position-force-{ctrl.name}", ctrl)
     emit_zero_position_coordinate(em, position_node, point_node, as_seen_by)
-    # A declared wrench no sensor observes is the one the command realizes; its coordinate exists.
     commanded = (
         qty is not None
         and qty.type == WorldQuantityType.Wrench
@@ -159,14 +156,10 @@ def emit_moment_command_wrench(
     else:
         as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
     axes = [axis for _subspace, axis in command.controlled_axes if axis is not None]
-    # A cone or an expression is one degree of freedom: its nominal axes are solver rows, not
-    # written components.
     if expression is not None or (view_form(spec) == ViewForm.Alignment and not alignment_is_pointwise(spec)):
         axes = []
-    # A couple needs no particular point; the frame's own origin is one the runtime can place.
     position_node = declared_uri(f"position-moment-{ctrl.name}", ctrl)
     emit_zero_position_coordinate(em, position_node, as_seen_by, as_seen_by)
-    # (stem, direction node, signal node) per couple.
     couples = []
     if not axes:
         gradient = expression.gradient if expression is not None else owned_uri(em, gradient_scalar_id(qty, spec), motion)
@@ -244,7 +237,7 @@ def emit_solver_interfaces(
         elif command.is_moment_command:
             wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
             emit_cartesian_force_spec(em, ctrl, wrench_node, driver_node)
-        # ACHD takes a joint force as its feed-forward torque; RNE adds it to the torque it computes.
+        # ACHD: feed-forward torque; RNE: added to its torque
         if (
             solver.algorithm in {"ACHD", "RNE"}
             and command.is_posture_torque_command
@@ -272,9 +265,7 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
     """A handler's solvers by mechanism: serial-chain dynamics or kinematics, mobile platform, or forwarding."""
     solvers = [item.ref.solver if isinstance(item, SolverAlias) else item for item in handler.solvers]
     for solver in solvers:
-        # A solver belongs to the handler running it: two handlers of one motion drive their own.
         solver_node = owned_uri(em, f"{solver.name}-{handler.name}", handler)
-        # The declared solvers are the runtimes; a monitor-only arm has no controller routing to it.
         em.graph.add((URIRef(handler.uri), CSTR_HDL_EXT["runs-solver"], solver_node))
         em.graph.add((solver_node, AGN["of-agent"], URIRef(solver.agent.uri)))
         if isinstance(solver, MobilePlatformSolver):
@@ -283,7 +274,6 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
             em.graph.add((solver_node, RDF.type, rdf_class))
             if solver.quantity.quantity is not None:
                 em.graph.add((solver_node, predicate, URIRef(solver.quantity.quantity.uri)))
-            # A distribution is fed wrenches: a bare scalar has no direction to distribute.
             if solver.algorithm == "ForceDistribution":
                 driver_node = owned_uri(em, f"driver-{solver.name}-{handler.name}", handler)
                 em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
@@ -300,7 +290,6 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
                         wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
                     elif command.is_force_command:
                         qty = resolve_constraint_quantity(em, spec, world_qtys)
-                        # A platform's twist is stated in context; its frames give the axis as a world twist's would.
                         context_qty = spec.view.quantity
                         if qty is None and isinstance(context_qty, ContextQuantity):
                             context_qty = context_qty.ref if isinstance(context_qty, ContextQuantityAlias) else context_qty

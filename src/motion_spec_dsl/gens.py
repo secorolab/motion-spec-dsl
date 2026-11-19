@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 _ANSI = re.compile("\x1b\\[[0-9;]*m")
 
-# What the caller calls a level. Python's own "warning" is a word wider than the column.
+# "warning" is wider than the level column
 _LEVEL_NAMES = {"WARNING": "warn", "CRITICAL": "error"}
 
 
@@ -47,8 +47,7 @@ class LevelNameFilter(logging.Filter):
 def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None:
     """textx generator: write the model's document in `format`, JSON-LD by default."""
     del metamodel, overwrite, debug
-    # Log in the caller's format when it names one, so a toolchain reads as one stream: textx
-    # gives the root logger the bare message and runs the generator in its own process.
+    # textx runs this in its own process with a bare root logger
     pattern = os.environ.get("MOTION_SPEC_LOG_FORMAT")
     if pattern and not any(isinstance(h, logging.StreamHandler) for h in log.handlers):
         handler = logging.StreamHandler()
@@ -80,8 +79,6 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     started = datetime.now(UTC)
     dataset, context = build_dataset(model)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # The app manifest checks the model against the shapes of every vocabulary it uses, and
-    # nothing else.
     terms = {term for triple in dataset.default_graph for term in triple if isinstance(term, URIRef)}
     shapes = {
         shape
@@ -89,7 +86,6 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
         if any(term in namespace for term in terms)
         for shape in files
     }
-    # Metamodel prefixes resolve through rdf-utils, so the manifest carries no machine paths.
     manifest = {
         "@context": {
             "@version": 1.1,
@@ -114,7 +110,7 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
         record_generation(document, model, model_name, started),
         {URL_MM_PROV_SHACL: "turtle", URL_MM_PROV_EXT_SHACL: "turtle"},
     )
-    # PROV's published context loses the model's qualified-usage nodes when compacting this graph.
+    # PROV's published context drops qualified-usage nodes
     path.write_text(
         document.serialize(format=dataset_format, indent=2, context=[manifest["@context"], context])
     )

@@ -37,8 +37,7 @@ def install_metamodel_resolver() -> None:
         None,
     )
     if root is None:
-        # An installed deployment reads and fills rdf-utils' own cache, as plain rdf-utils does. The
-        # metamodel prefixes are listed before the hosts: rdf-utils takes the first matching prefix.
+        # rdf-utils takes the first matching prefix: metamodels first
         url_map = {
             METAMODELS_URL: str(Path(PKG_CACHE_ROOT) / "secoro" / "metamodels"),
             COMP_ROB2B_URL: str(Path(PKG_CACHE_ROOT) / "comp-rob2b" / "metamodels"),

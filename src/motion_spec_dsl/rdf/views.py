@@ -87,7 +87,7 @@ def emit_scalar_views(
         subspace = constraint_view_subspace(spec)
         axis = str(spec.view.axis) if spec.view.axis is not None else None
         pose = qty.type == WorldQuantityType.Pose
-        # A norm names no axis, so the sweep below would never emit its operator.
+        # a norm names no axis: the sweep below skips it
         if view_form(spec) == ViewForm.Norm:
             key = (constraint_scalar_id(qty, spec),)
             if key not in seen:
@@ -226,8 +226,7 @@ def emit_map_operations(
             GEOM_REL.PointToPointDistance,
         )
         em.graph.add((distance_node, GEOM_COORD.of, relation))
-        # PROV records which pose coordinate each endpoint names: the two origin Points cannot tell
-        # a live pose from its own snapshot over the same frame.
+        # origin Points cannot tell a live pose from its snapshot
         policy = owned_uri(em, "coord-policy/distance-operand", None)
         for role, operand in (("start", plan.start), ("end", plan.end)):
             chosen = URIRef(operand.uri)
@@ -243,7 +242,6 @@ def emit_map_operations(
                 policy,
                 "distance operand: the coordinate the constraint names",
             )
-    # Table IIb: the angles share the rotated direction; relation, operator and error differ.
     for spec in constraints:
         form = view_form(spec)
         if form not in ANGLE_VIEW_FORMS:
@@ -265,7 +263,6 @@ def emit_map_operations(
         em.graph.add((rotate_op, GEOM_OP.to, rotated_node))
         theta_node = owned_uri(em, angle_id, motion)
         add_quantity(em, theta_node, QuantityType.Angle)
-        # Fixed-axis solver rows are decided from this frame downstream.
         em.graph.add((theta_node, GEOM_COORD["as-seen-by"], reference_frame))
         if form == ViewForm.PlaneAngle:
             relation_type = GEOM_REL_EXT.PlanePlaneAngularDistance
@@ -292,7 +289,6 @@ def emit_map_operations(
         em.graph.add((angle_op, GEOM_OP["from-directions"], reference))
         em.graph.add((angle_op, GEOM_OP.angle, theta_node))
         if form == ViewForm.Alignment and alignment_is_pointwise(spec):
-            # A point target (2 DOF) is driven by the cross-product error.
             vector_node = owned_uri(em, f"{angle_id}-error", motion)
             add_quantity(em, vector_node, QuantityType.FreeVector)
             em.graph.add((vector_node, RDF.type, GEOM_COORD.VectorXYZ))
@@ -305,7 +301,6 @@ def emit_map_operations(
             em.graph.add((vector_op, GEOM_OP.in2, reference))
             em.graph.add((vector_op, GEOM_OP.out, vector_node))
             continue
-        # A cone or plane-plane angle (1 DOF) is driven along theta's gradient, from ordered in1/in2.
         gradient_node = owned_uri(em, gradient_scalar_id(qty, spec), motion)
         emit_direction_coordinate(em, gradient_node, reference_frame)
         gradient_op = owned_uri(em, f"compute-{angle_id}-gradient", motion)
@@ -313,7 +308,6 @@ def emit_map_operations(
         em.graph.add((gradient_op, GEOM_OP.in1, rotated_node))
         em.graph.add((gradient_op, GEOM_OP.in2, reference))
         em.graph.add((gradient_op, GEOM_OP_EXT.gradient, gradient_node))
-    # Table IIa: point-plane, point-line and line-line distances and projections.
     for spec in constraints:
         if view_form(spec) not in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
             continue
@@ -327,7 +321,6 @@ def emit_map_operations(
         distance_node = owned_uri(em, distance_id, motion)
         add_quantity(em, distance_node, QuantityType.Distance)
         relation_name = GEOMETRIC_DISTANCE_RELATION[plan.op_type]
-        # The body-line case is comp-rob2b's own PointLineCollinearity relation.
         relation_type = NS_MM_GEOM_REL[relation_name] if body_line else GEOM_REL_EXT[relation_name]
         relation = distance_relation(
             em, em.linear_distance_relations, "linear-distance", plan.relation_a, plan.relation_b, relation_type
@@ -347,7 +340,6 @@ def emit_map_operations(
         em.graph.add((op_node, GEOM_OP.distance, distance_node))
         em.graph.add((op_node, GEOM_OP_EXT.gradient, gradient_node))
         if body_line:
-            # Tilting a body-fixed line sweeps it across the point: an angular term of its own.
             moment_node = owned_uri(em, f"{gradient_scalar_id(qty, spec)}-moment", motion)
             emit_direction_coordinate(em, moment_node, gradient_frame)
             em.graph.add((op_node, GEOM_OP_EXT["gradient-moment"], moment_node))
@@ -378,7 +370,6 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         speed_node = declared_uri(f"{path.name}-along-speed", path)
         add_quantity(em, speed_node, QuantityType.LinearVelocity)
         em.followed_paths[path] = (parameter_node, speed_node)
-        # Only the projection reads the robot; the operators below are functions of its parameter.
         em.graph.add((projection_node, RDF.type, GEOM_OP_EXT.PathProjection))
         em.graph.add((projection_node, GEOM_OP_EXT.path, path_node))
         em.graph.add((projection_node, GEOM_OP.pose, URIRef(moved.uri)))
@@ -392,7 +383,6 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
             em.graph.add((direction_node, RDF.type, QUDT_SCHEMA.Quantity))
             emit_direction_coordinate(em, direction_node, as_seen_by)
             em.graph.add((frame_node, GEOM_OP_EXT[term], direction_node))
-        # The speed along the path is the measured twist of the followed frame onto the tangent.
         of_frame, wrt_frame, _ = pose_frame_names(moved)
         twist = next(
             quantity
@@ -406,7 +396,6 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         em.graph.add((along_node, GEOM_OP["in"], URIRef(twist.uri)))
         em.graph.add((along_node, GEOM_OP.direction, directions["tangent"]))
         em.graph.add((along_node, GEOM_OP_EXT["along-speed"], speed_node))
-        # The pose the path carries there is what the setpoint follows.
         evaluator_node = declared_uri(f"evaluator-{path.name}", path)
         em.graph.add((evaluator_node, RDF.type, GEOM_OP_EXT.PathEvaluator))
         em.graph.add((evaluator_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))

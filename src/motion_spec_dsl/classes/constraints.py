@@ -59,7 +59,7 @@ class ConstraintRef:
     def __init__(self, parent, target) -> None:
         self.parent = parent
         self.target = target
-        # Only grammar attributes here: textX may initialize the aliases after this ref.
+        # textX may init the aliases after this ref
         constraint = target
         while isinstance(constraint, ConstraintAlias):
             constraint = constraint.ref.target

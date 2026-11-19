@@ -67,7 +67,7 @@ def alignment_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -
     else:
         refs = []
     for ref in refs:
-        # Every zero target means the same geometry, so a zero does not fragment the chain.
+        # all zero targets are one geometry
         if ref.bare is not None:
             token = None if ref.bare.value == 0.0 else f"{ref.bare.value}{ref.bare.unit}"
         elif isinstance(ref.quantity, ContextQuantityAlias):

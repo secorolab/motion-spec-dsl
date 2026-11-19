@@ -154,7 +154,6 @@ def validate_unique_constraint_names(model: Model) -> None:
 
 def validate_coordinate_components(model: Model) -> None:
     """Every orientation, twist and wrench literal has the components its form takes."""
-    # (coordinates, components expected, what they are, object reported on)
     arities = []
     for euler in get_children_of_type(EulerAngles, model):
         arities.append((euler.angles, 3, "Euler 'angles'", euler))
@@ -197,7 +196,6 @@ def validate_coordinate_components(model: Model) -> None:
 
 def validate_static_path_geometry(model: Model) -> None:
     """A path's literal normals and axes are finite unit vectors, and a helix pitch is finite."""
-    # (direction ref, what it is, object reported on)
     directions = []
     for quantity in get_children_of_type(ContextQuantity, model):
         value = quantity.value
@@ -329,7 +327,6 @@ def validate_path_following(model: Model) -> None:
 
 def validate_unit_kinds(model: Model) -> None:
     """A value and a default band are measured in units of their kind; a kind has one default."""
-    # (unit token, kind, quantity name, object reported on)
     authored = []
     for quantity in get_children_of_type(ContextQuantity, model):
         value = quantity.value
@@ -375,7 +372,6 @@ def validate_scalar_order_relations(model: Model) -> None:
             if not isinstance(spec, ConstraintSpecification) or not isinstance(spec.expr, _ORDER_RELATIONS):
                 continue
             view = spec.view
-            # A norm collapses the 3-vector it reads to one number.
             if (
                 view.elapsed is not None
                 or view_form(spec) == ViewForm.DistanceBetween
@@ -386,7 +382,6 @@ def validate_scalar_order_relations(model: Model) -> None:
                 or view.axis is not None
             ):
                 continue
-            # A context pose, twist or wrench is as multi-dimensional as a world one.
             composite = view.quantity is not None and view.quantity.type in _COMPOSITE_WORLD_TYPES
             if view.subspace is not None or composite:
                 raise TextXSemanticError(
@@ -398,7 +393,6 @@ def validate_scalar_order_relations(model: Model) -> None:
 
 def validate_direction_operands(model: Model) -> None:
     """Angle operands and line or plane directions are framed literal 3-vector directions."""
-    # (direction quantity, what it is, object reported on)
     operands = []
     for spec in get_children_of_type(ConstraintSpecification, model):
         binary = spec.view.binary
@@ -464,7 +458,6 @@ def validate_alignment_targets(model: Model) -> None:
         location = get_location(spec)
         expr = spec.expr
         if alignment_is_pointwise(spec):
-            # Only the point target drives the two-axis rotation-vector row.
             if view_form(spec) == ViewForm.Alignment:
                 reference = spec.view.binary.right
                 reference = reference.ref if isinstance(reference, ContextQuantityAlias) else reference
@@ -509,7 +502,6 @@ def validate_alignment_targets(model: Model) -> None:
             if measure is None and isinstance(named, ContextQuantity) and isinstance(named.value, Measure):
                 measure = named.value
             if measure is None:
-                # A named angle with no literal value: its type is all that can be checked.
                 if not isinstance(named, ContextQuantity) or named.type != QuantityType.Angle:
                     raise TextXSemanticError(f"'{spec.name}' states its {what} as no angle", **location)
                 radians.append(None)
@@ -643,7 +635,7 @@ def validate_world_quantities(model: Model) -> None:
                 f"wrench '{quantity.name}' names re-tare-on events -- nothing measures it to tare",
                 **location,
             )
-        # No implicit tare at startup: the model names its own run-start event.
+        # no implicit tare at startup
         if tared and not events:
             raise TextXSemanticError(
                 f"wrench '{quantity.name}' names no re-tare-on events -- name the run-start event "
@@ -708,7 +700,6 @@ def validate_context_geometry(model: Model) -> None:
                         f"pose '{quantity.name}' components disagree on their frames", **location
                     )
             relative = orientation.relative
-            # (coordinates, whether a symbolic component is allowed there)
             literal = []
             if orientation.quat is not None:
                 literal.append(orientation.quat.xyzw)
@@ -803,7 +794,7 @@ def validate_view_operands(model: Model) -> None:
             if isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
                 refs = [expr.threshold]
             elif isinstance(expr, EqualityConstraint):
-                # A sampled clock never lands exactly on the reference.
+                # a sampled clock never lands on the reference
                 if spec.tolerance is None and not duration_default:
                     raise TextXSemanticError(
                         f"elapsed equality '{spec.name}' states no band -- a sampled clock never "
@@ -856,7 +847,6 @@ def validate_view_operands(model: Model) -> None:
             continue
         table = GEOMETRIC_DISTANCE_OPS if form == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
         op_type = table.get((geometric_operand_kind(binary.left), geometric_operand_kind(binary.right)))
-        # The frame each primitive's own direction is seen in: a line's `along`, a plane's `normal`.
         seen_by = []
         for ref in (binary.left, binary.right):
             primitive = ref.ref if isinstance(ref, ContextQuantityAlias) else ref
@@ -938,7 +928,7 @@ def validate_motion_world_scope(model: Model) -> None:
         motion = handler.motion
         context_quantities = motion_context_quantities(models, motion, handler)
         world = motion_world_quantities(models, motion, handler, context_quantities)
-        # First declaration wins, as it does for the emitter reading the scope.
+        # first declaration wins, as in the emitter
         poses: dict[tuple, WorldQuantity] = {}
         twists: dict[tuple, WorldQuantity] = {}
         for quantity in world.values():
@@ -947,9 +937,7 @@ def validate_motion_world_scope(model: Model) -> None:
                 poses.setdefault(frames, quantity)
             elif quantity.type == WorldQuantityType.VelocityTwist:
                 twists.setdefault(frames, quantity)
-        # (reader, (of, wrt) frames of the pose it reads, frame it must be seen by or None, reader kind)
         pose_reads = []
-        # (constraint, moved quantity, (of, wrt) frames of the twist it reads)
         twist_reads = []
         for spec in resolved_constraint_items(motion) + perturbation_conditions(handler):
             location = get_location(spec)
@@ -981,7 +969,6 @@ def validate_motion_world_scope(model: Model) -> None:
                     point = a_ref if isinstance(a_ref, WorldQuantity) else world.get(a_ref.name, a_ref)
                     frames = pose_frame_names(point)
                     primitive_frame = geo_prop(primitive.props, "of")
-                    # A line through the frame the point is measured against needs no origin pose.
                     body_line = (
                         op_type == "PointLineToLinearDistance"
                         and frames is not None
@@ -1072,7 +1059,6 @@ def validate_resolved_views(model: Model) -> None:
                 continue
             kind = constraint_kind(spec)
             expr = spec.expr
-            # An equality is never met exactly, so it ends with a band.
             equality = isinstance(expr, EqualityConstraint) or view.on is not None or view.moving is not None
             default_kind = TOLERANCE_DEFAULT_KIND.get(kind, kind)
             if equality and spec.tolerance is None and default_kind not in defaults:

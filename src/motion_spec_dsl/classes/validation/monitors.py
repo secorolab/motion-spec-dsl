@@ -11,7 +11,7 @@ from textx.exceptions import TextXSemanticError
 from motion_spec_dsl.classes.constraint_handler import MonitorEntry
 from motion_spec_dsl.classes.motion_spec import Model
 
-# `trigger` is an edge, so it needs a state to enter; `hold` is taken while the constraint fails.
+# trigger is an edge; hold applies while failing
 _ALLOWED_STATES = {
     "trigger": ("satisfied",),
     "hold": ("violated",),
@@ -20,7 +20,6 @@ _ALLOWED_STATES = {
     "result": ("satisfied", "violated"),
 }
 
-# A cancel is the client's to ask for: a run answers with what it established.
 _ANSWERABLE = ("succeeded", "aborted")
 
 
@@ -76,7 +75,6 @@ def validate_monitor_state_blocks(model: Model) -> None:
             )
         announced = [action for _block, action in published if action.events]
         if announced:
-            # An announced event rides the event itself, whatever state the monitor is in.
             if any(action.assignments for _block, action in published):
                 raise TextXSemanticError(
                     f"monitor '{monitor.name}' publishes both events and authored fields -- an "
