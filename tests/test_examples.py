@@ -25,7 +25,7 @@ def test_an_example_generates_a_conforming_graph(robmot: Path, tmp_path: Path) -
     if robmot.parent.name in NEEDS_ROS:
         pytest.skip("its base model is in the ROS package eddie_description")
     authored = motion_spec_metamodel().model_from_file(str(robmot))
-    dataset = generate(authored, tmp_path)
+    dataset = generate(authored, tmp_path / f"{robmot.stem}.ld.json")
     # The shapes span documents: a frame or an event is typed by the scene or FSM graph.
     for imported in authored.imports:
         for document in imported._tx_loaded_models:

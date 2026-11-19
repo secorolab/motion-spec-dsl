@@ -9,14 +9,16 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
+from rdf_utils import DatasetFormat
 from rdflib import Dataset, Graph, URIRef
 
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf.provenance import PROVENANCE_GRAPH, build_provenance_document
+from motion_spec_dsl.rdf.provenance import record_generation
 from motion_spec_dsl.rdf_parser.check import validate_provenance
 from motion_spec_dsl.rdf_parser.vocab import SHAPES
 
@@ -26,11 +28,6 @@ _ANSI = re.compile("\x1b\\[[0-9;]*m")
 
 # What the caller calls a level. Python's own "warning" is a word wider than the column.
 _LEVEL_NAMES = {"WARNING": "warn", "CRITICAL": "error"}
-
-# The model graph is named by this base plus the document's file name.
-IMPORT_BASE = "https://secorolab.github.io/"
-# Formats that hold named graphs and keep doubles exact; rdflib's TriG rounds them to 7 digits.
-GRAPH_FORMATS = {"json-ld": "ld.json", "nquads": "nq"}
 
 
 class LevelNameFilter(logging.Filter):
@@ -99,44 +96,34 @@ def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None
     del metamodel, overwrite, debug
     stamp_lines()
     output_dir = Path(output_path) if output_path else Path(model._tx_filename).parent
-    generate(model, output_dir, kwargs.get("format", "json-ld"))
+    dataset_format = DatasetFormat(kwargs.get("format", DatasetFormat.JSON_LD))
+    generate(
+        model,
+        output_dir / f"{Path(model._tx_filename).stem}.{dataset_format.extension}",
+        dataset_format,
+    )
 
 
-def generate(
-    model, output_dir: Path, graph_format: str = "json-ld", root: Path | None = None
-) -> Dataset:
-    """Write the model's one RDF document into OUTPUT_DIR and return it as a dataset.
+def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> Dataset:
+    """Write the model's one RDF document to PATH and return it as a dataset.
 
     The document's named graphs are the application manifest, the model and the DSL's
-    provenance. GRAPH_FORMAT is one of `GRAPH_FORMATS`. Every file the provenance names is a
-    location relative to ROOT, the output directory unless given; a JSON-LD document writes
-    ROOT's path once, as the `root` prefix.
+    provenance bundle. DATASET_FORMAT is one of `DatasetFormat`.
     """
-    if graph_format not in GRAPH_FORMATS:
-        raise ValueError(f"graph format '{graph_format}' is not supported -- use one of {list(GRAPH_FORMATS)}")
-    started = datetime.now(timezone.utc)
+    dataset_format = DatasetFormat(dataset_format)
+    started = datetime.now(UTC)
     dataset, context = build_dataset(model)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / f"{Path(model._tx_filename).stem}.{GRAPH_FORMATS[graph_format]}"
-    root = (root or output_dir).resolve()
-    provenance = build_provenance_document(
-        model, [path.name], output_dir, root, (started, datetime.now(timezone.utc))
-    )
-    validate_provenance(provenance)
+    path.parent.mkdir(parents=True, exist_ok=True)
     manifest = build_manifest(dataset.default_graph)
     document = Dataset(default_union=True)
     document.parse(data=json.dumps(manifest), format="json-ld")
-    model_graph = document.graph(URIRef(IMPORT_BASE + path.name))
+    model_name = URIRef(uuid4().urn)
+    model_graph = document.graph(model_name)
     model_graph += dataset.default_graph
-    provenance_graph = document.graph(PROVENANCE_GRAPH)
-    provenance_graph += provenance
-    if graph_format == "json-ld":
-        # PROV's published context loses the model's qualified-usage nodes when compacting this graph.
-        # The root's path is written once, as a prefix every location compacts to.
-        prefixes = [manifest["@context"], context, {"root": f"{root.as_uri()}/"}]
-        serialized = document.serialize(format="json-ld", indent=2, context=prefixes)
-    else:
-        serialized = document.serialize(format=graph_format)
-    path.write_text(serialized.decode() if isinstance(serialized, bytes) else serialized)
+    validate_provenance(record_generation(document, model, model_name, started))
+    # PROV's published context loses the model's qualified-usage nodes when compacting this graph.
+    path.write_text(
+        document.serialize(format=dataset_format, indent=2, context=[manifest["@context"], context])
+    )
     log.info("wrote %s", path)
     return document

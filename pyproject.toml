@@ -21,7 +21,7 @@ maintainers = [
     {name = "Vamsi Kalagaturu", email = "vamsikalagaturu@gmail.com"}
 ]
 license = { text = "MPL-2.0" }
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "textX>=4.1.0",
     "rdflib>=7.6.0",

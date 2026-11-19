@@ -34,4 +34,4 @@ textx generate src/motion_spec_dsl/models/01_pick_and_place/pick_and_place.robmo
 ```
 
 This writes `out/pick_and_place.ld.json`. `format` picks the serialization: `json-ld` (the
-default, `.ld.json`) or `nquads` (`.nq`), e.g. `--format nquads`.
+default, `.ld.json`), `nquads` (`.nq`) or `trig` (`.trig`), e.g. `--format nquads`.

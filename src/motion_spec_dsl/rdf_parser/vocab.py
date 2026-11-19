@@ -77,16 +77,11 @@ class EXEC(DefinedNamespace):
     ExecutionContext: URIRef
     Simulation: URIRef
     RealWorld: URIRef
-    SystemResource: URIRef
-    ResourceWithPath: URIRef
-
-    path: URIRef
 
     realizes: URIRef
 
     _extras = (
         "has-config",
-        "has-resource",
         "has-mapping",
         "maps",
         "has-body",
@@ -729,7 +724,7 @@ SHAPES = {
     ),
     EL: (f"{URI_SECORO_MM}/behaviour/event_loop.shacl.ttl",),
     ENV: (f"{URI_SECORO_MM}/acceptance-criteria/bdd/environment.shacl.ttl",),
-    EXEC: (f"{URI_SECORO_MM}/acceptance-criteria/bdd/execution-context.shacl.ttl",),
+    EXEC: (f"{URI_SECORO_MM}/execution-context.shacl.ttl",),
     SENSORS: (f"{URI_SECORO_MM}/robot/sensors.shacl.ttl",),
     SOSA: (f"{URI_SECORO_MM}/robot/sensors.shacl.ttl",),
     GEOM_OP: (f"{URI_SECORO_MM}/geometry/spatial-operators-extension.shacl.ttl",),

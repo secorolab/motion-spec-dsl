@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from rdf_utils.models.prov import add_file_entity
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
-from rdflib.namespace import RDF, RDFS, SDO, SSN
+from rdflib.namespace import PROV, RDF, RDFS, SDO, SSN
 from rdflib.term import Literal, URIRef
 from textx import get_model
 
@@ -89,13 +90,14 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
     emit_scalar_quantity(em, timestep, float(context.timestep), NS_MM_QUDT_QTY["Time"], DSL_UNITS[context.timestep_unit].iri)
     em.graph.add((node, EXEC.timestep, timestep))
     if context.config:
-        config = URIRef(f"{context.uri}.config")
-        em.graph.add((config, RDF.type, EXEC.ResourceWithPath))
-        em.graph.add((config, RDF.type, EXEC.SystemResource))
-        # Only the DSL knows the directory the path was authored relative to.
-        declared_in = Path(get_model(context)._tx_filename).resolve()
-        em.graph.add((config, EXEC.path, Literal(str((declared_in.parent / context.config).resolve()))))
-        em.graph.add((node, EXEC["has-resource"], config))
+        path = Path(context.config).expanduser()
+        root = None
+        if not path.is_absolute():
+            # A relative path is written beside the file declaring it.
+            declared_in = add_file_entity(em.graph, None, get_model(context)._tx_filename)
+            root = em.graph.value(declared_in, PROV.atLocation)
+        config = add_file_entity(em.graph, root, path)
+        em.graph.add((node, PROV.wasDerivedFrom, config))
         em.config_resource = config
     if simulation:
         # The simulator is software with a name, and it answers for every agent the scene declares.

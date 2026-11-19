@@ -106,7 +106,6 @@ from motion_spec_dsl.rdf_parser.vocab import (
     AGN,
     CSTR,
     EST,
-    EXEC,
     GEOM_COORD,
     GEOM_ENT,
     GEOM_EXT,
@@ -458,7 +457,7 @@ def emit_config_pose_quantity(em: Emission, node: URIRef, quantity: ContextQuant
     em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
     em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
     em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS["m"].iri))
-    em.graph.add((node, EXEC["has-resource"], em.config_resource))
+    em.graph.add((node, PROV.wasDerivedFrom, em.config_resource))
     em.graph.add((node, SDO.identifier, Literal(quantity.value.key)))
     pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
     emit_pose_parts(em, node, quantity, pose_relation, None)
