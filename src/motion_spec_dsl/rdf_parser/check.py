@@ -3,18 +3,14 @@
 # Author: Vamsi Kalagaturu
 """Validate generated motion-spec RDF against its declared SHACL constraints."""
 
-import os
 from pathlib import Path
 
 import pyshacl
 import rdflib
-from rdf_utils.namespace import URL_MM_PROV_EXT_SHACL, URL_MM_PROV_SHACL
 from rdflib.util import guess_format
 
 from motion_spec_dsl.rdf_parser.manifest import install_metamodel_resolver
 from motion_spec_dsl.rdf_parser.vocab import APP
-
-PROVENANCE_SHAPES = (URL_MM_PROV_SHACL, URL_MM_PROV_EXT_SHACL)
 
 
 def validate_manifest(app_model: str | Path, *, meta_shacl: bool = False) -> tuple[bool, str]:
@@ -43,20 +39,3 @@ def validate_dataset(dataset: rdflib.Dataset, *, meta_shacl: bool = False) -> tu
         data_graph=dataset, shacl_graph=shapes, inference="none", meta_shacl=meta_shacl
     )
     return bool(conforms), report
-
-
-def validate_provenance(graph: rdflib.Graph) -> None:
-    """Check the provenance document against the PROV shapes, from METAMODELS_PATH when set."""
-    override = os.environ.get("METAMODELS_PATH")
-    install_metamodel_resolver()
-    shapes = rdflib.Graph()
-    for url in PROVENANCE_SHAPES:
-        source: str | Path = url
-        if override:
-            source = Path(override) / url.rsplit("/", 1)[-1]
-            if not source.is_file():
-                raise RuntimeError(f"METAMODELS_PATH={override} does not contain {source.name}")
-        shapes.parse(str(source), format="turtle")
-    conforms, _graph, report = pyshacl.validate(data_graph=graph, shacl_graph=shapes, inference="rdfs")
-    if not conforms:
-        raise RuntimeError(f"the DSL's provenance failed PROV SHACL validation\n{report}")

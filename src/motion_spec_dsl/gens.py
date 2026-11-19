@@ -15,11 +15,13 @@ from typing import Any
 from uuid import uuid4
 
 from rdf_utils import DatasetFormat
+from rdf_utils.constraints import check_shacl_constraints
+from rdf_utils.namespace import URL_MM_PROV_EXT_SHACL, URL_MM_PROV_SHACL
 from rdflib import Dataset, Graph, URIRef
 
 from motion_spec_dsl.rdf.dataset import build_dataset
 from motion_spec_dsl.rdf.provenance import record_generation
-from motion_spec_dsl.rdf_parser.check import validate_provenance
+from motion_spec_dsl.rdf_parser.manifest import install_metamodel_resolver
 from motion_spec_dsl.rdf_parser.vocab import SHAPES
 
 log = logging.getLogger(__name__)
@@ -120,7 +122,11 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     model_name = URIRef(uuid4().urn)
     model_graph = document.graph(model_name)
     model_graph += dataset.default_graph
-    validate_provenance(record_generation(document, model, model_name, started))
+    install_metamodel_resolver()
+    check_shacl_constraints(
+        record_generation(document, model, model_name, started),
+        {URL_MM_PROV_SHACL: "turtle", URL_MM_PROV_EXT_SHACL: "turtle"},
+    )
     # PROV's published context loses the model's qualified-usage nodes when compacting this graph.
     path.write_text(
         document.serialize(format=dataset_format, indent=2, context=[manifest["@context"], context])
