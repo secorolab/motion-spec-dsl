@@ -44,12 +44,12 @@ from motion_spec_dsl.rdf.emission import (
     add_quantity,
     declared_uri,
     emit_quantity_kind,
-    emit_view,
     model_local_path,
     owned_uri,
 )
 from motion_spec_dsl.rdf.geometry import (
     emit_direction_coordinate,
+    map_view,
     record_coord_selection,
     view_node,
 )
@@ -72,6 +72,12 @@ from motion_spec_dsl.rdf_parser.vocab import (
     MAP_EXT,
     QUDT_SCHEMA,
 )
+
+ANGLE_RELATION_TYPES = {
+    ViewForm.Alignment: GEOM_REL_EXT.DirectionDirectionAngularDistance,
+    ViewForm.IncidentAngle: GEOM_REL_EXT.DirectionPlaneAngularDistance,
+    ViewForm.PlaneAngle: GEOM_REL_EXT.PlanePlaneAngularDistance,
+}
 
 
 def emit_scalar_views(
@@ -127,16 +133,11 @@ def emit_scalar_views(
         scalar_node = owned_uri(em, sid, motion)
         add_quantity(em, scalar_node, scalar_type(qty, subspace, axis))
         view = owned_uri(em, f"view-{sid}", motion)
-        emit_view(em, view)
         if pose:
             map_subspace = MAP_EXT.orientation if subspace == "rotation" else MAP_EXT.position
+            map_view(em, view, None, URIRef(qty.uri), scalar_node, map_subspace, axis)
         else:
-            em.graph.add((view, RDF.type, world_view.view_type))
-            map_subspace = MAP[world_view.subspace]
-        em.graph.add((view, MAP.superobject, URIRef(qty.uri)))
-        em.graph.add((view, MAP.subobject, scalar_node))
-        em.graph.add((view, MAP.subspace, map_subspace))
-        em.graph.add((view, MAP.axis, MAP[axis]))
+            map_view(em, view, world_view.view_type, URIRef(qty.uri), scalar_node, MAP[world_view.subspace], axis)
     for spec in constraints:
         qty = resolve_constraint_quantity(em, spec, world_qtys)
         if qty is None:
@@ -172,8 +173,7 @@ def emit_map_operations(
         (
             spec.view.quantity.name
             for spec in constraints
-            if spec.view.elapsed is None
-            and resolve_constraint_quantity(em, spec, world_qtys) is not None
+            if resolve_constraint_quantity(em, spec, world_qtys) is not None
             and constraint_view_subspace(spec) == "rotation"
             and spec.view.axis is None
         ),
@@ -264,14 +264,13 @@ def emit_map_operations(
         theta_node = owned_uri(em, angle_id, motion)
         add_quantity(em, theta_node, QuantityType.Angle)
         em.graph.add((theta_node, GEOM_COORD["as-seen-by"], reference_frame))
-        if form == ViewForm.PlaneAngle:
-            relation_type = GEOM_REL_EXT.PlanePlaneAngularDistance
-        elif form == ViewForm.IncidentAngle:
-            relation_type = GEOM_REL_EXT.DirectionPlaneAngularDistance
-        else:
-            relation_type = GEOM_REL_EXT.DirectionDirectionAngularDistance
         relation = distance_relation(
-            em, em.angular_distance_relations, "angular-distance", plan.relation_a, plan.relation_b, relation_type
+            em,
+            em.angular_distance_relations,
+            "angular-distance",
+            plan.relation_a,
+            plan.relation_b,
+            ANGLE_RELATION_TYPES[form],
         )
         em.graph.add((theta_node, GEOM_COORD.of, relation))
         angle_op = owned_uri(em, f"compute-{angle_id}", motion)
@@ -327,7 +326,8 @@ def emit_map_operations(
         )
         em.graph.add((distance_node, GEOM_COORD.of, relation))
         gradient_frame = owned_uri(em, plan.gradient_frame, motion)
-        gradient_node = owned_uri(em, gradient_scalar_id(qty, spec), motion)
+        gradient_id = gradient_scalar_id(qty, spec)
+        gradient_node = owned_uri(em, gradient_id, motion)
         emit_direction_coordinate(em, gradient_node, gradient_frame)
         op_node = owned_uri(em, f"compute-{distance_id}", motion)
         em.graph.add((op_node, RDF.type, GEOM_OP_EXT[plan.op_type]))
@@ -340,7 +340,7 @@ def emit_map_operations(
         em.graph.add((op_node, GEOM_OP.distance, distance_node))
         em.graph.add((op_node, GEOM_OP_EXT.gradient, gradient_node))
         if body_line:
-            moment_node = owned_uri(em, f"{gradient_scalar_id(qty, spec)}-moment", motion)
+            moment_node = owned_uri(em, f"{gradient_id}-moment", motion)
             emit_direction_coordinate(em, moment_node, gradient_frame)
             em.graph.add((op_node, GEOM_OP_EXT["gradient-moment"], moment_node))
 

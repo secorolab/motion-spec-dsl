@@ -42,7 +42,7 @@ DIMENSION_VECTOR: dict[QuantityType, Vector] = {
 }
 
 # later entries win: a product names the plain scalar
-_VECTOR_PRIORITY = (
+VECTOR_PRIORITY = (
     QuantityType.Position,
     QuantityType.Distance,
     QuantityType.Length,
@@ -62,12 +62,12 @@ _VECTOR_PRIORITY = (
     QuantityType.Mass,
 )
 VECTOR_QUANTITY_TYPE: dict[Vector, QuantityType] = {
-    DIMENSION_VECTOR[qty_type]: qty_type for qty_type in _VECTOR_PRIORITY
+    DIMENSION_VECTOR[qty_type]: qty_type for qty_type in VECTOR_PRIORITY
 }
 
 GEOMETRY_TYPES = {QuantityType.Position, QuantityType.Pose, QuantityType.Orientation}
 
-_UNSUPPORTED_CONTEXT_TYPES = {
+UNSUPPORTED_CONTEXT_TYPES = {
     QuantityType.VelocityTwist,
     QuantityType.AccelerationTwist,
     QuantityType.Wrench,
@@ -84,7 +84,7 @@ VECTOR_COMPONENT_TYPE: dict[QuantityType, QuantityType] = {
     QuantityType.Torque: QuantityType.Torque,
 }
 
-_SUBSPACE_TYPE: dict[str, QuantityType] = {
+SUBSPACE_TYPE: dict[str, QuantityType] = {
     "linvel": QuantityType.LinearVelocity,
     "angvel": QuantityType.AngularVelocity,
     "linacc": QuantityType.LinearAcceleration,
@@ -121,9 +121,9 @@ def selected_subspace_type(subspace, axis, leaf, whole_label: str) -> QuantityTy
         )
     if axis is None:
         raise DimensionError("select a scalar subspace axis", leaf)
-    if subspace not in _SUBSPACE_TYPE:
+    if subspace not in SUBSPACE_TYPE:
         raise DimensionError(f"a {whole_label} has no '{subspace}' subspace", leaf)
-    return _SUBSPACE_TYPE[subspace]
+    return SUBSPACE_TYPE[subspace]
 
 
 def resolve_leaf(leaf) -> QuantityType:
@@ -158,19 +158,19 @@ def resolve_leaf(leaf) -> QuantityType:
         return VECTOR_COMPONENT_TYPE[qty_type]
     if qty_type == QuantityType.Pose:
         return pose_subspace_type(subspace, axis, leaf)
-    if qty_type in _UNSUPPORTED_CONTEXT_TYPES:
+    if qty_type in UNSUPPORTED_CONTEXT_TYPES:
         return selected_subspace_type(subspace, axis, leaf, str(qty_type))
     if subspace is not None:
         raise DimensionError(f"a {qty_type} has no '{subspace}' subspace", leaf)
     return qty_type
 
 
-def infer(expr, resolve=resolve_leaf) -> QuantityType:
+def infer(expr) -> QuantityType:
     """The kind an expression, op tree or leaf evaluates to under the typing rules."""
     node = op_tree(expr)
     if not isinstance(node, QOpNode):
-        return resolve(node)
-    operand_types = [infer(operand, resolve) for operand in node.operands]
+        return resolve_leaf(node)
+    operand_types = [infer(operand) for operand in node.operands]
     first = operand_types[0]
     if node.op in ("add", "subtract"):
         geometry = any(qty_type in GEOMETRY_TYPES for qty_type in operand_types)

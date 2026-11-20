@@ -34,7 +34,7 @@ class SceneRefProvider(InstancedRefScopeProvider):
         if target is not None:
             return target
         name = obj_ref.obj_name
-        tail = "." + name
+        tail = f".{name}"
         model = get_model(obj)
         models = list(model._tx_model_repository.all_models)
         if not any(m is model for m in models):
@@ -44,7 +44,7 @@ class SceneRefProvider(InstancedRefScopeProvider):
             node
             for loaded in models
             for node in get_children(lambda node: textx_isinstance(node, obj_ref.cls), loaded)
-            if (fqn(node) == name or fqn(node).endswith(tail))
+            if f".{fqn(node)}".endswith(tail)
             and get_parent_of_type(KinematicTreeTemplate, node) is None
         ]
         if not matched_nodes:

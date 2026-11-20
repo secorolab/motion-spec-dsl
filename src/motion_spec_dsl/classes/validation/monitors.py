@@ -12,7 +12,7 @@ from motion_spec_dsl.classes.constraint_handler import MonitorEntry
 from motion_spec_dsl.classes.motion_spec import Model
 
 # trigger is an edge; hold applies while failing
-_ALLOWED_STATES = {
+ALLOWED_STATES = {
     "trigger": ("satisfied",),
     "hold": ("violated",),
     "flag": ("satisfied",),
@@ -20,7 +20,7 @@ _ALLOWED_STATES = {
     "result": ("satisfied", "violated"),
 }
 
-_ANSWERABLE = ("succeeded", "aborted")
+ANSWERABLE = ("succeeded", "aborted")
 
 
 def validate_monitor_state_blocks(model: Model) -> None:
@@ -41,10 +41,10 @@ def validate_monitor_state_blocks(model: Model) -> None:
             )
         for block in monitor.states:
             for action in block.actions:
-                if block.state not in _ALLOWED_STATES[action.kind]:
+                if block.state not in ALLOWED_STATES[action.kind]:
                     raise TextXSemanticError(
                         f"monitor '{monitor.name}' authors '{action.kind}' in '{block.state}' -- "
-                        f"it belongs in {' or '.join(_ALLOWED_STATES[action.kind])}",
+                        f"it belongs in {' or '.join(ALLOWED_STATES[action.kind])}",
                         **location,
                     )
         for kind in ("trigger", "hold", "flag", "result"):
@@ -58,10 +58,10 @@ def validate_monitor_state_blocks(model: Model) -> None:
                 "is a duration, in 's' or 'ms'",
                 **location,
             )
-        if monitor.answer is not None and monitor.answer[1].outcome not in _ANSWERABLE:
+        if monitor.answer is not None and monitor.answer[1].outcome not in ANSWERABLE:
             raise TextXSemanticError(
                 f"monitor '{monitor.name}' answers its goal '{monitor.answer[1].outcome}' -- a "
-                f"run answers {' or '.join(_ANSWERABLE)}, and a cancel is the client's to ask for",
+                f"run answers {' or '.join(ANSWERABLE)}, and a cancel is the client's to ask for",
                 **location,
             )
         published = monitor.published

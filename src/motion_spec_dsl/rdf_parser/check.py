@@ -34,7 +34,6 @@ def validate_dataset(dataset: rdflib.Dataset, *, meta_shacl: bool = False) -> tu
     shapes = rdflib.Graph()
     for location in locations:
         shapes.parse(location=str(location), format="turtle")
-    # a shape may span the dataset's graphs
     conforms, _report_graph, report = pyshacl.validate(
         data_graph=dataset, shacl_graph=shapes, inference="none", meta_shacl=meta_shacl
     )

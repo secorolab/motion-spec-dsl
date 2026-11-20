@@ -54,8 +54,8 @@ from motion_spec_dsl.classes.motion_spec import ContextDeclReference, GuardedMot
 from motion_spec_dsl.classes.path import ProfileSpec
 from motion_spec_dsl.classes.validation.common import motion_constraints
 
-_LINEAR_SUBSPACES = {"position", "distance", "linear", "linear-velocity"}
-_MOBILE_PLATFORM_QUANTITY_TYPE = {
+LINEAR_SUBSPACES = {"position", "distance", "linear", "linear-velocity"}
+MOBILE_PLATFORM_QUANTITY_TYPE = {
     "VelocityComposition": "VelocityTwist",
     "VelocityDistribution": "VelocityTwist",
     "ForceDistribution": "Wrench",
@@ -369,34 +369,35 @@ def validate_inverse_kinematics_solvers(model: Model) -> None:
                     "admittance",
                     **location,
                 )
-            if solver.algorithm == "IPK":
-                if not command.is_joint_impedance_command:
-                    raise TextXSemanticError(
-                        f"controller '{ctrl.name}' routes through '{solver.name}' (IPK) -- it takes "
-                        "an impedance controller or none",
-                        **location,
-                    )
-                if solver in driven:
-                    raise TextXSemanticError(
-                        f"handler '{handler.name}' routes two impedance controllers through "
-                        f"'{solver.name}' -- one joint impedance per chain",
-                        **location,
-                    )
-                driven.add(solver)
-                spec = ctrl.params.constraint.constraint
-                if spec not in target_of:
-                    raise TextXSemanticError(
-                        f"impedance controller '{ctrl.name}' through '{solver.name}' drives "
-                        f"'{spec.name}' -- the target is a pose's '.position' and '.orientation' "
-                        "held equal to one pose's",
-                        **location,
-                    )
-                if ctrl.params.stiffness is None or ctrl.params.damping is None:
-                    raise TextXSemanticError(
-                        f"impedance controller '{ctrl.name}' through '{solver.name}' needs both "
-                        "stiffness and damping",
-                        **location,
-                    )
+            if solver.algorithm != "IPK":
+                continue
+            if not command.is_joint_impedance_command:
+                raise TextXSemanticError(
+                    f"controller '{ctrl.name}' routes through '{solver.name}' (IPK) -- it takes "
+                    "an impedance controller or none",
+                    **location,
+                )
+            if solver in driven:
+                raise TextXSemanticError(
+                    f"handler '{handler.name}' routes two impedance controllers through "
+                    f"'{solver.name}' -- one joint impedance per chain",
+                    **location,
+                )
+            driven.add(solver)
+            spec = ctrl.params.constraint.constraint
+            if spec not in target_of:
+                raise TextXSemanticError(
+                    f"impedance controller '{ctrl.name}' through '{solver.name}' drives "
+                    f"'{spec.name}' -- the target is a pose's '.position' and '.orientation' "
+                    "held equal to one pose's",
+                    **location,
+                )
+            if ctrl.params.stiffness is None or ctrl.params.damping is None:
+                raise TextXSemanticError(
+                    f"impedance controller '{ctrl.name}' through '{solver.name}' needs both "
+                    "stiffness and damping",
+                    **location,
+                )
         positions = [solver for solver in inverse if solver.algorithm == "IPK"]
         controlled = {
             (item.ref.controller if isinstance(item, ControllerAlias) else item).params.constraint.constraint
@@ -417,7 +418,7 @@ def validate_mobile_platform_solver_quantity(model: Model) -> None:
     """A platform solver's quantity is a velocity twist for velocities and a wrench for forces."""
     for solver in get_children_of_type(MobilePlatformSolver, model):
         quantity = solver.quantity.quantity
-        wanted = _MOBILE_PLATFORM_QUANTITY_TYPE[solver.algorithm]
+        wanted = MOBILE_PLATFORM_QUANTITY_TYPE[solver.algorithm]
         found = quantity.type if isinstance(quantity, ContextQuantity) else None
         if found != wanted:
             raise TextXSemanticError(
@@ -462,7 +463,7 @@ def validate_controller_commands(model: Model) -> None:
                         f"'{spec.name}' -- an angular constraint commands a moment ('as torque')",
                         **location,
                     )
-                if command.view_subspace in _LINEAR_SUBSPACES and ctrl.command_type == QuantityType.Torque:
+                if command.view_subspace in LINEAR_SUBSPACES and ctrl.command_type == QuantityType.Torque:
                     raise TextXSemanticError(
                         f"controller '{ctrl.name}' commands a moment on the linear subspace of "
                         f"'{spec.name}' -- a linear constraint commands a force ('as force')",
@@ -562,16 +563,17 @@ def validate_controller_commands(model: Model) -> None:
                     f"profiled path constraint '{spec.name}' has no tracking controller",
                     **get_location(spec),
                 )
-            if isinstance(spec.expr, EqualityConstraint):
-                reference = spec.expr.reference.quantity
-                if isinstance(reference, ContextQuantityAlias):
-                    reference = reference.ref
-                if (
-                    isinstance(reference, ContextQuantity)
-                    and reference.type == ReferenceGeneratorType.Admittance
-                ):
-                    raise TextXSemanticError(
-                        f"admittance constraint '{spec.name}' has no tracking PID -- the PID hosts "
-                        "the filter's per-step integrator state",
-                        **get_location(spec),
-                    )
+            if not isinstance(spec.expr, EqualityConstraint):
+                continue
+            reference = spec.expr.reference.quantity
+            if isinstance(reference, ContextQuantityAlias):
+                reference = reference.ref
+            if (
+                isinstance(reference, ContextQuantity)
+                and reference.type == ReferenceGeneratorType.Admittance
+            ):
+                raise TextXSemanticError(
+                    f"admittance constraint '{spec.name}' has no tracking PID -- the PID hosts "
+                    "the filter's per-step integrator state",
+                    **get_location(spec),
+                )

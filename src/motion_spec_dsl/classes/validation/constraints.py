@@ -15,7 +15,6 @@ from motion_spec_dsl.classes.constraint_handler import (
     ConstraintHandler,
     motion_context_quantities,
     motion_world_quantities,
-    perturbation_conditions,
     resolved_constraint_items,
 )
 from motion_spec_dsl.classes.constraints import (
@@ -90,24 +89,24 @@ from motion_spec_dsl.classes.path import AdmittanceSpec, PathValue, ProfileSpec
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.classes.validation.common import motion_constraints
 from motion_spec_dsl.classes.views import (
+    LINE_LINE_OPS,
     TOLERANCE_DEFAULT_KIND,
     constraint_kind,
     pose_frame_source,
     resolve_world_quantity,
 )
 
-_TWO_SUBSPACE_TYPE_NAMES = {
+TWO_SUBSPACE_TYPE_NAMES = {
     QuantityType.VelocityTwist: "velocity-twist",
     QuantityType.AccelerationTwist: "acceleration-twist",
     QuantityType.Wrench: "wrench",
 }
-_ORDER_RELATIONS = (GreaterThanConstraint, LessThanConstraint, BilateralConstraint, OutsideConstraint)
-_COMPOSITE_WORLD_TYPES = {WorldQuantityType.Pose, WorldQuantityType.VelocityTwist, WorldQuantityType.Wrench}
-_PRIMITIVE_DIRECTION_KEY = {
+ORDER_RELATIONS = (GreaterThanConstraint, LessThanConstraint, BilateralConstraint, OutsideConstraint)
+COMPOSITE_WORLD_TYPES = {WorldQuantityType.Pose, WorldQuantityType.VelocityTwist, WorldQuantityType.Wrench}
+PRIMITIVE_DIRECTION_KEY = {
     QuantityType.Plane: GeometricPropKey.Normal,
     QuantityType.Line: GeometricPropKey.Along,
 }
-_LINE_LINE_OPS = ("LineLineToLinearDistance", "LineOnLineProjection")
 
 
 def literal_xyz(coords) -> tuple[float, float, float] | None:
@@ -142,14 +141,14 @@ def validate_unique_constraint_names(model: Model) -> None:
         items = flatten_constraint_items(
             [item for section in motion.sections for item in section.constraints]
         )
-        seen = {}
+        seen = set()
         for item in items:
             if item.name in seen:
                 raise TextXSemanticError(
                     f"motion '{motion.name}' names two constraints '{item.name}'",
                     **get_location(item),
                 )
-            seen[item.name] = item
+            seen.add(item.name)
 
 
 def validate_coordinate_components(model: Model) -> None:
@@ -166,9 +165,9 @@ def validate_coordinate_components(model: Model) -> None:
             (cosine.z_axis, 3, "direction-cosine 'z'", cosine),
         ]
     for quantity in get_children_of_type(ContextQuantity, model):
-        if isinstance(quantity, ContextQuantityAlias) or quantity.type not in _TWO_SUBSPACE_TYPE_NAMES:
+        if isinstance(quantity, ContextQuantityAlias) or quantity.type not in TWO_SUBSPACE_TYPE_NAMES:
             continue
-        type_name = _TWO_SUBSPACE_TYPE_NAMES[quantity.type]
+        type_name = TWO_SUBSPACE_TYPE_NAMES[quantity.type]
         value = quantity.value
         if isinstance(value, VectorXYZ):
             raise TextXSemanticError(
@@ -307,11 +306,14 @@ def validate_path_following(model: Model) -> None:
         followed = {}
         for spec in specs:
             operand = spec.view.moving or spec.view.on
-            if operand is not None:
-                path = operand.path.quantity
-                followed[path.ref if isinstance(path, ContextQuantityAlias) else path] = spec
+            if operand is None:
+                continue
+            path = operand.path.quantity
+            followed[path.ref if isinstance(path, ContextQuantityAlias) else path] = spec
+        if not followed:
+            continue
         for spec in specs:
-            if not followed or not isinstance(spec.expr, EqualityConstraint):
+            if not isinstance(spec.expr, EqualityConstraint):
                 continue
             reference = spec.expr.reference.quantity
             if isinstance(reference, ContextQuantityAlias):
@@ -369,7 +371,7 @@ def validate_scalar_order_relations(model: Model) -> None:
     """An order relation compares one number: an axis, a distance, a norm, or a path or clock view."""
     for motion in get_children_of_type(GuardedMotion, model):
         for spec in motion_constraints(motion):
-            if not isinstance(spec, ConstraintSpecification) or not isinstance(spec.expr, _ORDER_RELATIONS):
+            if not isinstance(spec, ConstraintSpecification) or not isinstance(spec.expr, ORDER_RELATIONS):
                 continue
             view = spec.view
             if (
@@ -382,7 +384,7 @@ def validate_scalar_order_relations(model: Model) -> None:
                 or view.axis is not None
             ):
                 continue
-            composite = view.quantity is not None and view.quantity.type in _COMPOSITE_WORLD_TYPES
+            composite = view.quantity is not None and view.quantity.type in COMPOSITE_WORLD_TYPES
             if view.subspace is not None or composite:
                 raise TextXSemanticError(
                     f"constraint '{spec.name}' orders a multi-dimensional view -- select one axis "
@@ -411,9 +413,9 @@ def validate_direction_operands(model: Model) -> None:
         if form == ViewForm.Alignment:
             operands.append((binary.right, f"'{spec.name}' reference operand", spec))
     for quantity in get_children_of_type(ContextQuantity, model):
-        if isinstance(quantity, ContextQuantityAlias) or quantity.type not in _PRIMITIVE_DIRECTION_KEY:
+        if isinstance(quantity, ContextQuantityAlias) or quantity.type not in PRIMITIVE_DIRECTION_KEY:
             continue
-        direction_key = _PRIMITIVE_DIRECTION_KEY[quantity.type]
+        direction_key = PRIMITIVE_DIRECTION_KEY[quantity.type]
         keys = [pair.key for pair in quantity.props.pairs]
         for key in keys:
             if key not in (GeometricPropKey.Of, direction_key):
@@ -453,12 +455,13 @@ def validate_direction_operands(model: Model) -> None:
 def validate_alignment_targets(model: Model) -> None:
     """An angle drives to a direction (two DOF) or to a cone around it (one), with bounds in [0, pi]."""
     for spec in get_children_of_type(ConstraintSpecification, model):
-        if view_form(spec) not in ANGLE_VIEW_FORMS:
+        form = view_form(spec)
+        if form not in ANGLE_VIEW_FORMS:
             continue
         location = get_location(spec)
         expr = spec.expr
         if alignment_is_pointwise(spec):
-            if view_form(spec) == ViewForm.Alignment:
+            if form == ViewForm.Alignment:
                 reference = spec.view.binary.right
                 reference = reference.ref if isinstance(reference, ContextQuantityAlias) else reference
                 nonzero = [v for v in literal_xyz(reference.value.coords) if abs(v) > 1e-9]
@@ -850,13 +853,13 @@ def validate_view_operands(model: Model) -> None:
         seen_by = []
         for ref in (binary.left, binary.right):
             primitive = ref.ref if isinstance(ref, ContextQuantityAlias) else ref
-            if not isinstance(primitive, ContextQuantity) or primitive.type not in _PRIMITIVE_DIRECTION_KEY:
+            if not isinstance(primitive, ContextQuantity) or primitive.type not in PRIMITIVE_DIRECTION_KEY:
                 seen_by.append(None)
                 continue
-            direction = geo_prop_value(primitive.props, _PRIMITIVE_DIRECTION_KEY[primitive.type])
+            direction = geo_prop_value(primitive.props, PRIMITIVE_DIRECTION_KEY[primitive.type])
             direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
             seen_by.append(geo_prop(direction.props, "as-seen-by"))
-        if op_type in _LINE_LINE_OPS:
+        if op_type in LINE_LINE_OPS:
             if seen_by[0] is None or seen_by[1] != seen_by[0]:
                 raise TextXSemanticError(
                     f"constraint '{spec.name}' states its lines' directions in different frames "
@@ -939,7 +942,7 @@ def validate_motion_world_scope(model: Model) -> None:
                 twists.setdefault(frames, quantity)
         pose_reads = []
         twist_reads = []
-        for spec in resolved_constraint_items(motion) + perturbation_conditions(handler):
+        for spec in resolved_constraint_items(motion, handler):
             location = get_location(spec)
             view = spec.view
             form = view_form(spec)
@@ -958,7 +961,7 @@ def validate_motion_world_scope(model: Model) -> None:
                 table = GEOMETRIC_DISTANCE_OPS if form == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
                 op_type = table.get((geometric_operand_kind(a_ref), geometric_operand_kind(b_ref)))
                 primitive = b_ref.ref if isinstance(b_ref, ContextQuantityAlias) else b_ref
-                if op_type in _LINE_LINE_OPS:
+                if op_type in LINE_LINE_OPS:
                     line_a = a_ref.ref if isinstance(a_ref, ContextQuantityAlias) else a_ref
                     along = geo_prop_value(line_a.props, GeometricPropKey.Along)
                     along = along.ref if isinstance(along, ContextQuantityAlias) else along
@@ -1051,7 +1054,7 @@ def validate_resolved_views(model: Model) -> None:
         motion = handler.motion
         context_quantities = motion_context_quantities(models, motion, handler)
         world = motion_world_quantities(models, motion, handler, context_quantities)
-        constraints = resolved_constraint_items(motion) + perturbation_conditions(handler)
+        constraints = resolved_constraint_items(motion, handler)
         for spec in constraints:
             location = get_location(spec)
             view = spec.view

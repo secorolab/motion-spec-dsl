@@ -86,7 +86,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
     TIME,
 )
 
-_SECTION_EXPRESSION_SUFFIX = {
+SECTION_EXPRESSION_SUFFIX = {
     CSTR_EXT.ConstraintDisjunction: "disjunction",
     CSTR_EXT.ConstraintConjunction: "conjunction",
 }
@@ -182,21 +182,15 @@ def emit_constraints(
                         CSTR.GreaterThanConstraint if isinstance(expr, GreaterThanConstraint) else CSTR.LessThanConstraint,
                     )
                 )
-                durations = [(CSTR.threshold, expr.threshold, f"{spec.name}-threshold")]
+                threshold = duration_node(em, expr.threshold, motion, f"{spec.name}-threshold")
+                em.graph.add((node, CSTR.threshold, threshold))
             else:
                 em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
                 stated = duration_node(em, expr.reference, motion, f"{spec.name}-reference")
                 em.reference_plans[spec] = ReferencePlan(stated, None, None, None, stated)
                 em.graph.add((node, CSTR["reference-value"], stated))
-                durations = [
-                    (
-                        CSTR_EXT.tolerance,
-                        spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration),
-                        f"{spec.name}-tolerance",
-                    ),
-                ]
-            for predicate, ref, suffix in durations:
-                em.graph.add((node, predicate, duration_node(em, ref, motion, suffix)))
+                band = spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration)
+                em.graph.add((node, CSTR_EXT.tolerance, duration_node(em, band, motion, f"{spec.name}-tolerance")))
             continue
         if view.moving is not None or view.progress is not None:
             operand = view.moving or view.progress
@@ -349,9 +343,8 @@ def emit_constraints(
                     em.graph.add((op_node, term, emit_scalar_quantity(em, URIRef(f"{op_node}-{suffix}"), number, qkind, unit)))
                 em.graph.add((op_node, ALGO_EXT.out, admittance_node))
             reference = admittance_node or profile_node or stated
-            plan = ReferencePlan(stated, None, profile_node, admittance_node, reference)
-            em.reference_plans[spec] = plan
-            em.graph.add((node, CSTR["reference-value"], plan.reference))
+            em.reference_plans[spec] = ReferencePlan(stated, None, profile_node, admittance_node, reference)
+            em.graph.add((node, CSTR["reference-value"], reference))
         elif isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
             em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
             em.graph.add(
@@ -462,7 +455,7 @@ def section_expression(em: Emission, motion: GuardedMotion, section) -> tuple[UR
     node_type = section_expression_type(section.logic, len(members))
     if node_type is None:
         return None, None, members
-    name = f"motion-{motion.name}-{section.kind}-{_SECTION_EXPRESSION_SUFFIX[node_type]}"
+    name = f"motion-{motion.name}-{section.kind}-{SECTION_EXPRESSION_SUFFIX[node_type]}"
     return owned_uri(em, name, motion), node_type, members
 
 
@@ -494,15 +487,16 @@ def emit_detect_acts(em: Emission, motion: GuardedMotion) -> None:
         status_nodes[act] = URIRef(f"{act.uri}.status")
         em.graph.add((status_nodes[act], PROV.wasDerivedFrom, act_node))
     for item in flatten_constraint_items(motion.until.constraints):
-        if isinstance(item, GoalStatusConstraint):
-            node = URIRef(item.uri)
-            em.graph.add((node, RDF.type, CSTR.Constraint))
-            em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-            em.graph.add((node, CSTR.quantity, status_nodes[item.act]))
-            reference = URIRef(f"{item.uri}-reference")
-            em.graph.add((reference, RDF.value, Literal(item.status_constant)))
-            em.reference_plans[item] = ReferencePlan(reference, None, None, None, reference)
-            em.graph.add((node, CSTR["reference-value"], reference))
+        if not isinstance(item, GoalStatusConstraint):
+            continue
+        node = URIRef(item.uri)
+        em.graph.add((node, RDF.type, CSTR.Constraint))
+        em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
+        em.graph.add((node, CSTR.quantity, status_nodes[item.act]))
+        reference = URIRef(f"{item.uri}-reference")
+        em.graph.add((reference, RDF.value, Literal(item.status_constant)))
+        em.reference_plans[item] = ReferencePlan(reference, None, None, None, reference)
+        em.graph.add((node, CSTR["reference-value"], reference))
 
 
 def emit_motion_spec(em: Emission, motion: GuardedMotion) -> None:

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from itertools import chain
 from pathlib import Path
 
 from rdf_utils.models.prov import add_file_entity
@@ -45,7 +46,7 @@ def emit_ros_subscription(em: Emission, subscription: RosSubscriptionDecl) -> No
         em.graph.add((observed, GEOM_REL.of, URIRef(str(subscription.observed.of.uri))))
         em.graph.add((observed, GEOM_REL["with-respect-to"], URIRef(str(subscription.observed.wrt.uri))))
         em.graph.add((node, SOSA.observedProperty, observed))
-    for target in (*subscription.targets, *subscription.cameras):
+    for target in chain(subscription.targets, subscription.cameras):
         em.graph.add((node, SOSA.hasFeatureOfInterest, URIRef(str(target.ref.uri))))
 
 

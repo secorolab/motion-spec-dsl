@@ -33,7 +33,7 @@ from motion_spec_dsl.classes.dimensions import DimensionError, infer, same_scala
 from motion_spec_dsl.classes.motion_spec import Model
 from motion_spec_dsl.classes.views import leaf_gradient
 
-_GEOMETRIC_TYPES = {
+GEOMETRIC_TYPES = {
     QuantityType.Pose,
     QuantityType.Position,
     QuantityType.Orientation,
@@ -52,7 +52,7 @@ def validate_expression_dimensions(model: Model) -> None:
             continue
         value = quantity.value
         if isinstance(value, ReferenceValue):
-            if quantity.type in _GEOMETRIC_TYPES:
+            if quantity.type in GEOMETRIC_TYPES:
                 raise TextXSemanticError(
                     f"'{quantity.name}' aliases a whole {quantity.type} -- reference its "
                     "components through their views",

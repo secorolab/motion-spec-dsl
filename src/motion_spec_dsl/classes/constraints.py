@@ -60,11 +60,8 @@ class ConstraintRef:
         self.parent = parent
         self.target = target
         # textX may init the aliases after this ref
-        constraint = target
-        while isinstance(constraint, ConstraintAlias):
-            constraint = constraint.ref.target
-        self.constraint = constraint
-        self.name = target.name or constraint.name
+        self.constraint = resolve_constraint_alias(target)
+        self.name = target.name or self.constraint.name
 
     @property
     def motion(self):
@@ -80,23 +77,28 @@ class ConstraintAlias(NamedNamespaceObject):
     """A local name in a section for a constraint of another motion."""
 
     def __init__(self, parent, name, ref) -> None:
-        constraint = ref.target
-        while isinstance(constraint, ConstraintAlias):
-            constraint = constraint.ref.target
+        constraint = resolve_constraint_alias(ref.target)
         super().__init__(parent=parent, name=name or constraint.name)
         self.ref = ref
         self.constraint = constraint
 
 
+def resolve_constraint_alias(target):
+    """The constraint TARGET names, through any chain of aliases."""
+    while isinstance(target, ConstraintAlias):
+        target = target.ref.target
+    return target
+
+
 def flatten_constraint_items(items) -> list:
     """ITEMS with until groups expanded into their members."""
-    out = []
+    members = []
     for item in items:
         if isinstance(item, ConstraintGroup):
-            out.extend(item.constraints)
+            members.extend(item.constraints)
         else:
-            out.append(item)
-    return out
+            members.append(item)
+    return members
 
 
 class ViewForm(StrEnum):

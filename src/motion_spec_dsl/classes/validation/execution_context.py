@@ -40,13 +40,14 @@ def validate_device_bindings(model: Model) -> None:
                     f"{type(target).__name__} -- a device realizes an agent, its tree, or a sensor",
                     **get_location(binding),
                 )
-            if str(target.uri) in bound:
+            uri = str(target.uri)
+            if uri in bound:
                 raise TextXSemanticError(
                     f"execution context '{context.name}' binds '{target.name}' to both "
-                    f"'{bound[str(target.uri)]}' and '{binding.device}' -- one element, one device",
+                    f"'{bound[uri]}' and '{binding.device}' -- one element, one device",
                     **get_location(binding),
                 )
-            bound[str(target.uri)] = binding.device
+            bound[uri] = binding.device
 
 
 def validate_simulator_name(model: Model) -> None:

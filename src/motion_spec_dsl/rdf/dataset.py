@@ -14,7 +14,6 @@ from rdflib.term import Literal, URIRef
 from motion_spec_dsl.classes.constraint_handler import (
     motion_context_quantities,
     motion_world_quantities,
-    perturbation_conditions,
     resolved_constraint_items,
 )
 from motion_spec_dsl.classes.context import QuantityType
@@ -42,7 +41,7 @@ from motion_spec_dsl.rdf.solvers import emit_solvers
 from motion_spec_dsl.rdf.views import emit_map_operations, emit_path_following, emit_scalar_views
 from motion_spec_dsl.rdf_parser.vocab import ALGO_EXT, QUDT_SCHEMA
 
-_COERCIBLE_DATATYPES = (XSD.double, XSD.integer)
+COERCIBLE_DATATYPES = (XSD.double, XSD.integer)
 
 
 def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
@@ -78,21 +77,23 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
                 context[prefix] = uri
     motions_by_spec: dict[Any, set[str]] = {}
     for handler in em.handlers:
-        if isinstance(handler.motion, GuardedMotion):
-            for spec in resolved_constraint_items(handler.motion):
-                motions_by_spec.setdefault(spec, set()).add(str(handler.motion.uri))
+        if not isinstance(handler.motion, GuardedMotion):
+            continue
+        for spec in resolved_constraint_items(handler.motion):
+            motions_by_spec.setdefault(spec, set()).add(str(handler.motion.uri))
     shared_specs = {spec for spec, motions in motions_by_spec.items() if len(motions) > 1}
     all_world_qtys: dict[str, Any] = {}
     for handler_order, handler in enumerate(em.handlers):
         motion = handler.motion
         if not isinstance(motion, GuardedMotion):
             continue
-        for prefix, uri in ((handler.ns_prefix, handler.ns.uri), (motion.ns_prefix, motion.ns.uri)):
-            em.dataset.bind(prefix, uri)
-            context[prefix] = uri
+        em.dataset.bind(handler.ns_prefix, handler.ns.uri)
+        context[handler.ns_prefix] = handler.ns.uri
+        em.dataset.bind(motion.ns_prefix, motion.ns.uri)
+        context[motion.ns_prefix] = motion.ns.uri
         context_quantities = motion_context_quantities(em.models, motion, handler)
         world_qtys = motion_world_quantities(em.models, motion, handler, context_quantities)
-        constraints = resolved_constraint_items(motion) + perturbation_conditions(handler)
+        constraints = resolved_constraint_items(motion, handler)
         emit_world_quantities(em, world_qtys)
         emit_context_quantities(em, context_quantities, constraints, world_qtys)
         all_world_qtys.update(world_qtys)
@@ -121,7 +122,7 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
     # rdflib writes whole doubles bare under a context
     datatypes: dict[URIRef, set[URIRef]] = {}
     for _subject, predicate, obj in em.graph:
-        if isinstance(obj, Literal) and obj.datatype in _COERCIBLE_DATATYPES:
+        if isinstance(obj, Literal) and obj.datatype in COERCIBLE_DATATYPES:
             datatypes.setdefault(predicate, set()).add(obj.datatype)
     terms = {}
     for predicate, found in datatypes.items():
@@ -129,10 +130,11 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
             continue
         curies = []
         for iri in (str(predicate), str(next(iter(found)))):
-            longest = None
-            for prefix, namespace in context.items():
-                if iri.startswith(namespace) and (longest is None or len(namespace) > len(longest[1])):
-                    longest = (prefix, namespace)
+            longest = max(
+                ((prefix, namespace) for prefix, namespace in context.items() if iri.startswith(namespace)),
+                key=lambda entry: len(entry[1]),
+                default=None,
+            )
             if longest is not None:
                 curies.append(f"{longest[0]}:{iri[len(longest[1]):]}")
         if len(curies) == 2:

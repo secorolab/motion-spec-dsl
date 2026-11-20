@@ -71,13 +71,13 @@ from motion_spec_dsl.rdf_parser.vocab import (
     SLV_EXT,
 )
 
-_MOBILE_PLATFORM_ALGORITHM_RDF = {
+MOBILE_PLATFORM_ALGORITHM_RDF = {
     "VelocityComposition": (SLV.VelocityCompositionSolver, SLV.velocity),
     "VelocityDistribution": (SLV_EXT.VelocityDistributionSolver, SLV.velocity),
     "ForceDistribution": (SLV.ForceDistributionSolver, SLV.force),
     "ForceComposition": (SLV_EXT.ForceCompositionSolver, SLV.force),
 }
-_SERIAL_CHAIN_ALGORITHM_RDF = {
+SERIAL_CHAIN_ALGORITHM_RDF = {
     "ACHD": SLV.AccelerationConstrainedHybridDynamicsAlgorithm,
     "RNE": SLV.RecursiveNewtonEulerAlgorithm,
     "FPK": KC_OP.ForwardPositionKinematics,
@@ -270,35 +270,36 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
         em.graph.add((solver_node, AGN["of-agent"], URIRef(solver.agent.uri)))
         if isinstance(solver, MobilePlatformSolver):
             em.graph.add((solver_node, SLV.configuration, Literal(solver.configuration)))
-            rdf_class, predicate = _MOBILE_PLATFORM_ALGORITHM_RDF[solver.algorithm]
+            rdf_class, predicate = MOBILE_PLATFORM_ALGORITHM_RDF[solver.algorithm]
             em.graph.add((solver_node, RDF.type, rdf_class))
             if solver.quantity.quantity is not None:
                 em.graph.add((solver_node, predicate, URIRef(solver.quantity.quantity.uri)))
-            if solver.algorithm == "ForceDistribution":
-                driver_node = owned_uri(em, f"driver-{solver.name}-{handler.name}", handler)
-                em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
-                em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
-                em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
-                for item in handler.controllers:
-                    ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
-                    if controller_solver(handler, ctrl) is not solver:
-                        continue
-                    spec = ctrl.params.constraint.constraint
-                    command = controller_command_record(ctrl)
-                    if command.is_moment_command:
-                        qty = resolve_constraint_quantity(em, spec, world_qtys)
-                        wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
-                    elif command.is_force_command:
-                        qty = resolve_constraint_quantity(em, spec, world_qtys)
-                        context_qty = spec.view.quantity
-                        if qty is None and isinstance(context_qty, ContextQuantity):
-                            context_qty = context_qty.ref if isinstance(context_qty, ContextQuantityAlias) else context_qty
-                            if context_qty.props is not None:
-                                qty = context_qty
-                        wrench_node = emit_force_command_wrench(em, ctrl, spec, qty, motion)
-                    else:
-                        continue
-                    emit_cartesian_force_spec(em, ctrl, wrench_node, driver_node)
+            if solver.algorithm != "ForceDistribution":
+                continue
+            driver_node = owned_uri(em, f"driver-{solver.name}-{handler.name}", handler)
+            em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
+            em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
+            em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
+            for item in handler.controllers:
+                ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
+                if controller_solver(handler, ctrl) is not solver:
+                    continue
+                spec = ctrl.params.constraint.constraint
+                command = controller_command_record(ctrl)
+                if command.is_moment_command:
+                    qty = resolve_constraint_quantity(em, spec, world_qtys)
+                    wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
+                elif command.is_force_command:
+                    qty = resolve_constraint_quantity(em, spec, world_qtys)
+                    context_qty = spec.view.quantity
+                    if qty is None and isinstance(context_qty, ContextQuantity):
+                        context_qty = context_qty.ref if isinstance(context_qty, ContextQuantityAlias) else context_qty
+                        if context_qty.props is not None:
+                            qty = context_qty
+                    wrench_node = emit_force_command_wrench(em, ctrl, spec, qty, motion)
+                else:
+                    continue
+                emit_cartesian_force_spec(em, ctrl, wrench_node, driver_node)
             continue
         driver_stem = f"{solver.name}-{handler.name}" if len(solvers) > 1 else handler.name
         driver_node = owned_uri(em, f"driver-{driver_stem}", handler)
@@ -310,7 +311,7 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
             emit_solver_interfaces(em, handler, motion, solver, solver_node, driver_node, world_qtys)
             continue
         em.graph.add((solver_node, RDF.type, SLV.SolverWithInputAndOutput))
-        em.graph.add((solver_node, SLV.solver, _SERIAL_CHAIN_ALGORITHM_RDF[solver.algorithm]))
+        em.graph.add((solver_node, SLV.solver, SERIAL_CHAIN_ALGORITHM_RDF[solver.algorithm]))
         gravity = solver.gravity_value
         if gravity is not None and gravity.ref is not None:
             em.graph.add((solver_node, SLV.gravity, URIRef(gravity.ref.quantity.uri)))

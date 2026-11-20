@@ -221,11 +221,12 @@ class MonitorAction:
             self.kind = "publish"
         else:
             self.kind = "flag"
-        written = [((), value)] if value is not None else [(item.path, item.value) for item in fields]
-        self.assignments = [
-            (".".join(path), field_value.constant or str(field_value.literal))
-            for path, field_value in written
-        ]
+        if value is not None:
+            self.assignments = [("", value.constant or str(value.literal))]
+        else:
+            self.assignments = [
+                (".".join(item.path), item.value.constant or str(item.value.literal)) for item in fields
+            ]
 
 
 class MonitorStateBlock:
@@ -249,22 +250,23 @@ class MonitorEntry(NamedNamespaceObject):
         for block in states:
             for action in block.actions:
                 self.actions_by_kind.setdefault(action.kind, []).append((block, action))
-        trigger = next(iter(self.actions_by_kind.get("trigger", [])), None)
-        self.trigger = None if trigger is None else (trigger[0].state, trigger[1].event)
-        self.event = None if trigger is None else trigger[1].event
-        self.debounce = None if trigger is None else trigger[0].sustain
+        first = {kind: pairs[0] for kind, pairs in self.actions_by_kind.items()}
+        self.trigger = self.event = self.debounce = None
+        if "trigger" in first:
+            block, action = first["trigger"]
+            self.trigger = (block.state, action.event)
+            self.event = action.event
+            self.debounce = block.sustain
         self.debounce_duration = None if self.debounce is None else float(self.debounce.value)
         self.debounce_unit = None if self.debounce is None else self.debounce.unit
-        flag = next(iter(self.actions_by_kind.get("flag", [])), None)
-        self.flag = "" if flag is None else flag[1].flag
-        hold = next(iter(self.actions_by_kind.get("hold", [])), None)
-        self.fallback = None if hold is None else hold[1].fallback
-        self.answer = next(iter(self.actions_by_kind.get("result", [])), None)
+        self.flag = first["flag"][1].flag if "flag" in first else ""
+        self.fallback = first["hold"][1].fallback if "hold" in first else None
+        self.answer = first.get("result")
         self.published = self.actions_by_kind.get("publish", [])
         self.topic = self.published[0][1].topic if self.published else None
-        announcing = [action for _block, action in self.published if action.events]
-        self.occurrence_topic = announcing[0].topic if announcing else None
-        self.announced_events = announcing[0].events if announcing else []
+        announcing = next((action for _block, action in self.published if action.events), None)
+        self.occurrence_topic = announcing.topic if announcing is not None else None
+        self.announced_events = announcing.events if announcing is not None else []
 
 
 class ControllerEntry(NamedNamespaceObject):
@@ -484,32 +486,27 @@ class SolverAlias(NamedNamespaceObject):
         self._uri = ref.solver.uri
 
 
-def resolved_constraint_items(motion: GuardedMotion) -> list[ConstraintSpecification]:
-    """The enabled constraints of a motion's sections, aliases resolved, goal statuses left out."""
-    out = []
-    for section in (motion.when, motion.while_, motion.until):
-        for item in flatten_constraint_items(section.constraints):
+def resolved_constraint_items(
+    motion: GuardedMotion, handler: ConstraintHandler | None = None
+) -> list[ConstraintSpecification]:
+    """The enabled constraints of a motion's sections, then of HANDLER's perturbation gates when
+    given, aliases resolved, goal statuses left out."""
+    sources = [motion.when.constraints, motion.while_.constraints, motion.until.constraints]
+    if handler is not None:
+        sources += [perturbation.gate for perturbation in handler.perturbations]
+    specs = []
+    for items in sources:
+        for item in flatten_constraint_items(items):
             spec = item.constraint if isinstance(item, ConstraintAlias) else item
             if not isinstance(spec, GoalStatusConstraint) and not spec.disabled:
-                out.append(spec)
-    return out
+                specs.append(spec)
+    return specs
 
 
-def perturbation_conditions(handler: ConstraintHandler) -> list[ConstraintSpecification]:
-    """The enabled constraints the handler's perturbation gates hold, aliases resolved."""
-    out = []
-    for perturbation in handler.perturbations:
-        for item in flatten_constraint_items(perturbation.gate):
-            spec = item.constraint if isinstance(item, ConstraintAlias) else item
-            if not isinstance(spec, GoalStatusConstraint) and not spec.disabled:
-                out.append(spec)
-    return out
-
-
-def motion_context_quantities(
+def scoped_contexts(
     models, motion: GuardedMotion, handler: ConstraintHandler
-) -> dict[str, ContextQuantity]:
-    """Every context quantity in scope for a motion; its own declarations win."""
+) -> tuple[list, list, list]:
+    """The context blocks in scope for a motion: the shared specs', its own, and its handler's."""
     shared = [
         ctx
         for model in models
@@ -520,8 +517,25 @@ def motion_context_quantities(
     ]
     own = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in motion.context]
     handled = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in handler.context]
+    return shared, own, handled
+
+
+def motion_context_quantities(
+    models, motion: GuardedMotion, handler: ConstraintHandler
+) -> dict[str, ContextQuantity]:
+    """Every context quantity in scope for a motion; its own declarations win."""
+    shared, own, handled = scoped_contexts(models, motion, handler)
+    own_declared = [item for ctx in own if ctx.name != "world" for item in ctx.declaration]
+    candidates = [
+        item.ref if isinstance(item, ContextQuantityAlias) else item
+        for ctx in shared
+        if ctx.name != "world"
+        for item in ctx.declaration
+    ]
+    candidates += own_declared
+    candidates += [item for ctx in handled if ctx.name == "spec" for item in ctx.declaration]
     refs = []
-    for constraint in resolved_constraint_items(motion) + perturbation_conditions(handler):
+    for constraint in resolved_constraint_items(motion, handler):
         expr = constraint.expr
         if isinstance(expr, EqualityConstraint):
             refs.append(expr.reference)
@@ -533,32 +547,21 @@ def motion_context_quantities(
         solver = solver.ref.solver if isinstance(solver, SolverAlias) else solver
         if isinstance(solver, SerialChainSolver) and solver.gravity_value is not None:
             refs.append(solver.gravity_value.ref)
-    profiles = []
+    candidates += [ref.quantity for ref in refs if ref is not None]
     for controller in handler.controllers:
         controller = controller.ref.controller if isinstance(controller, ControllerAlias) else controller
-        profiles.append(controller.params.profile)
-    candidates = [
-        (item.ref if isinstance(item, ContextQuantityAlias) else item, False)
-        for ctx in shared
-        if ctx.name != "world"
-        for item in ctx.declaration
-    ]
-    candidates += [(item, True) for ctx in own if ctx.name != "world" for item in ctx.declaration]
-    candidates += [(item, False) for ctx in handled if ctx.name == "spec" for item in ctx.declaration]
-    candidates += [(ref.quantity, False) for ref in refs if ref is not None]
-    candidates += [
-        (ref.quantity.ref if isinstance(ref.quantity, ContextQuantityAlias) else ref.quantity, False)
-        for ref in profiles
-        if ref is not None
-    ]
-    quantities: dict[str, ContextQuantity] = {}
-    for quantity, replaces in candidates:
-        if not isinstance(quantity, ContextQuantity):
+        profile = controller.params.profile
+        if profile is None:
             continue
-        if replaces:
-            quantities[quantity.name] = quantity
-        else:
+        quantity = profile.quantity
+        candidates.append(quantity.ref if isinstance(quantity, ContextQuantityAlias) else quantity)
+    quantities: dict[str, ContextQuantity] = {}
+    for quantity in candidates:
+        if isinstance(quantity, ContextQuantity):
             quantities.setdefault(quantity.name, quantity)
+    for quantity in own_declared:
+        if isinstance(quantity, ContextQuantity):
+            quantities[quantity.name] = quantity
     return quantities
 
 
@@ -569,19 +572,10 @@ def motion_world_quantities(
     context_quantities: dict[str, ContextQuantity],
 ) -> dict[str, WorldQuantity]:
     """Every world quantity in scope for a motion; its own declarations win."""
-    shared = [
-        ctx
-        for model in models
-        if isinstance(model, Model)
-        for spec in model.specs
-        if isinstance(spec, ContextSpec)
-        for ctx in spec.context
-    ]
-    own = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in motion.context]
-    handled = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in handler.context]
+    shared, own, handled = scoped_contexts(models, motion, handler)
     views = [
         constraint.view
-        for constraint in resolved_constraint_items(motion) + perturbation_conditions(handler)
+        for constraint in resolved_constraint_items(motion, handler)
     ]
     for quantity in context_quantities.values():
         if isinstance(quantity.value, SnapshotValue):
@@ -593,22 +587,25 @@ def motion_world_quantities(
     for controller in handler.controllers:
         controller = controller.ref.controller if isinstance(controller, ControllerAlias) else controller
         views.append(controller.params.measured_derivative)
-    candidates = [(item, False) for ctx in shared if ctx.name == "world" for item in ctx.declaration]
-    candidates += [(item, True) for ctx in own if ctx.name == "world" for item in ctx.declaration]
-    candidates += [(item, False) for ctx in handled if ctx.name == "world" for item in ctx.declaration]
+    own_declared = [item for ctx in own if ctx.name == "world" for item in ctx.declaration]
+    candidates = [item for ctx in shared if ctx.name == "world" for item in ctx.declaration]
+    candidates += own_declared
+    candidates += [item for ctx in handled if ctx.name == "world" for item in ctx.declaration]
     for view in views:
         if view is None:
             continue
-        candidates.append((view.quantity, False))
+        candidates.append(view.quantity)
         if view.binary is not None:
-            candidates += [(view.binary.left, False), (view.binary.right, False)]
+            candidates.extend((view.binary.left, view.binary.right))
     qtys: dict[str, WorldQuantity] = {}
-    for item, replaces in candidates:
+    for item in candidates:
         if not isinstance(item, WorldQuantity):
             continue
         quantity = item.ref if isinstance(item, WorldQuantityAlias) else item
-        if replaces:
-            qtys[quantity.name] = quantity
-        else:
-            qtys.setdefault(quantity.name, quantity)
+        qtys.setdefault(quantity.name, quantity)
+    for item in own_declared:
+        if not isinstance(item, WorldQuantity):
+            continue
+        quantity = item.ref if isinstance(item, WorldQuantityAlias) else item
+        qtys[quantity.name] = quantity
     return qtys

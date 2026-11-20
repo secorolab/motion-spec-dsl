@@ -35,6 +35,7 @@ from motion_spec_dsl.classes.context import (
     pose_frame_names,
 )
 from motion_spec_dsl.classes.views import (
+    LINE_LINE_OPS,
     constraint_carrier,
     derived_view_constraint,
     distance_operand,
@@ -183,15 +184,18 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
     if spec in em.plans:
         return em.plans[spec]
     form = view_form(spec)
-    planes = (form == ViewForm.PlaneAngle, form != ViewForm.Alignment)
-    directions, relations = [], []
-    for ref, is_plane in zip((spec.view.binary.left, spec.view.binary.right), planes):
-        operand = ref.ref if isinstance(ref, ContextQuantityAlias) else ref
-        direction = geo_prop_value(operand.props, GeometricPropKey.Normal) if is_plane else operand
-        directions.append(direction.ref if isinstance(direction, ContextQuantityAlias) else direction)
-        relations.append(str(operand.uri))
-    moving, reference = directions
-    plan = AlignmentPlan(moving, reference, constraint_carrier(spec, world_qtys), relations[0], relations[1])
+    binary = spec.view.binary
+    left = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
+    right = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
+    moving = geo_prop_value(left.props, GeometricPropKey.Normal) if form == ViewForm.PlaneAngle else left
+    reference = geo_prop_value(right.props, GeometricPropKey.Normal) if form != ViewForm.Alignment else right
+    plan = AlignmentPlan(
+        moving.ref if isinstance(moving, ContextQuantityAlias) else moving,
+        reference.ref if isinstance(reference, ContextQuantityAlias) else reference,
+        constraint_carrier(spec, world_qtys),
+        str(left.uri),
+        str(right.uri),
+    )
     em.plans[spec] = plan
     return plan
 
@@ -212,7 +216,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     primitive_direction = geo_prop_value(primitive.props, primitive_key)
     if isinstance(primitive_direction, ContextQuantityAlias):
         primitive_direction = primitive_direction.ref
-    if op_type in ("LineLineToLinearDistance", "LineOnLineProjection"):
+    if op_type in LINE_LINE_OPS:
         line_a = a_ref.ref if isinstance(a_ref, ContextQuantityAlias) else a_ref
         dir_a = geo_prop_value(line_a.props, GeometricPropKey.Along)
         dir_a = dir_a.ref if isinstance(dir_a, ContextQuantityAlias) else dir_a

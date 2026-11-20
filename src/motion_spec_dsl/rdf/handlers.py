@@ -90,7 +90,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
     TIME,
 )
 
-_POSE_COMMAND_SUBSPACES = {"pose", "position", "orientation", "distance", "rotation"}
+POSE_COMMAND_SUBSPACES = {"pose", "position", "orientation", "distance", "rotation"}
 
 
 def evaluator_id(spec: ConstraintSpecification) -> str:
@@ -302,7 +302,7 @@ def emit_constraint_handler(
         if (
             qty is not None
             and qty.type == WorldQuantityType.Pose
-            and subspace in _POSE_COMMAND_SUBSPACES
+            and subspace in POSE_COMMAND_SUBSPACES
             and spec.view.axis is None
             and command.controlled_axes
             and (isinstance(spec.expr, EqualityConstraint) or spec.view.on is not None)
@@ -323,39 +323,32 @@ def emit_constraint_handler(
             emit_error_evaluator(em, handler_node, spec, error_node, seen_eval_ids)
     for monitor in handler.monitors:
         target = monitor.constraint
-        group = target.constraint if not isinstance(target, (UntilMonitorRef, WhenMonitorRef)) else None
-        if isinstance(group, ConstraintGroup) or isinstance(target, (UntilMonitorRef, WhenMonitorRef)):
-            if isinstance(group, ConstraintGroup):
-                items = group.constraints
-            else:
-                section = target.motion.when if isinstance(target, WhenMonitorRef) else target.motion.until
-                items = flatten_constraint_items(section.constraints)
-            specs = [item.constraint if isinstance(item, ConstraintAlias) else item for item in items]
-            specs = [spec for spec in specs if not spec.disabled]
-            if isinstance(group, ConstraintGroup):
-                guards = [URIRef(group.uri)]
-            else:
-                section_node, _node_type, _members = section_expression(em, target.motion, section)
-                guards = [section_node] if section_node is not None else [URIRef(spec.uri) for spec in specs]
-            claimed.update(spec.uri for spec in specs)
-            errors = []
-            for spec in specs:
-                error_node = constraint_error_node(em, spec, target.motion, world_qtys, seen_error_ids, error_ids)
-                emit_error_evaluator(em, handler_node, spec, error_node, seen_eval_ids)
-                errors.append(error_node)
-            if len(errors) == 1:
-                error_node = errors[0]
-            else:
-                error_node = URIRef(f"{monitor.uri}.error")
-                add_quantity(em, error_node, QuantityType.FreeVector)
+        if isinstance(target, (UntilMonitorRef, WhenMonitorRef)):
+            section = target.motion.when if isinstance(target, WhenMonitorRef) else target.motion.until
+            items = flatten_constraint_items(section.constraints)
+            guard, _node_type, _members = section_expression(em, target.motion, section)
+        elif isinstance(target.constraint, ConstraintGroup):
+            items = target.constraint.constraints
+            guard = URIRef(target.constraint.uri)
+        elif target.constraint.disabled:
+            continue
         else:
-            spec = target.constraint
-            if spec.disabled:
-                continue
-            claimed.add(spec.uri)
+            items = [target.constraint]
+            guard = None
+        specs = [item.constraint if isinstance(item, ConstraintAlias) else item for item in items]
+        specs = [spec for spec in specs if not spec.disabled]
+        guards = [guard] if guard is not None else [URIRef(spec.uri) for spec in specs]
+        claimed.update(spec.uri for spec in specs)
+        errors = []
+        for spec in specs:
             error_node = constraint_error_node(em, spec, target.motion, world_qtys, seen_error_ids, error_ids)
             emit_error_evaluator(em, handler_node, spec, error_node, seen_eval_ids)
-            guards = [URIRef(spec.uri)]
+            errors.append(error_node)
+        if len(errors) == 1:
+            error_node = errors[0]
+        else:
+            error_node = URIRef(f"{monitor.uri}.error")
+            add_quantity(em, error_node, QuantityType.FreeVector)
         monitor_node = URIRef(monitor.uri)
         if monitor.trigger is not None:
             signal_node = URIRef(monitor.event.uri)

@@ -63,8 +63,8 @@ from motion_spec_dsl.rdf_parser.vocab import (
     QUDT_SCHEMA,
 )
 
-_POSE_PART_SUBSPACES = {"position": MAP_EXT.position, "orientation": MAP_EXT.orientation}
-_COMPOSITE_PART_VIEWS = {
+POSE_PART_SUBSPACES = {"position": MAP_EXT.position, "orientation": MAP_EXT.orientation}
+COMPOSITE_PART_VIEWS = {
     (QuantityType.VelocityTwist, "linvel"): (MAP_EXT.VelocityTwistCoordinateView, MAP["linear-velocity"]),
     (QuantityType.VelocityTwist, "angvel"): (MAP_EXT.VelocityTwistCoordinateView, MAP["angular-velocity"]),
     (QuantityType.AccelerationTwist, "linacc"): (
@@ -78,7 +78,7 @@ _COMPOSITE_PART_VIEWS = {
     (QuantityType.Wrench, "force"): (MAP_EXT.WrenchCoordinateView, MAP.force),
     (QuantityType.Wrench, "torque"): (MAP_EXT.WrenchCoordinateView, MAP.torque),
 }
-_OP_TYPES = {
+OP_TYPES = {
     "add": ALGO_EXT.Addition,
     "multiply": ALGO_EXT.Multiplication,
     "subtract": ALGO_EXT.Subtraction,
@@ -116,7 +116,7 @@ def emit_op_tree(
         emit_quantity_kind(em, operand_out, QUDT_KIND_BY_QUANTITY_TYPE[qty_type])
         em.graph.add((operand_out, QUDT_SCHEMA.unit, SCALAR_UNIT.get(qty_type, QUDT_UNIT.UNITLESS)))
         operand_nodes.append(operand_out)
-    em.graph.add((op_node, RDF.type, _OP_TYPES[tree.op]))
+    em.graph.add((op_node, RDF.type, OP_TYPES[tree.op]))
     if tree.op == "subtract":
         em.graph.add((op_node, ALGO_EXT.minuend, operand_nodes[0]))
         em.graph.add((op_node, ALGO_EXT.subtrahend, operand_nodes[1]))
@@ -144,13 +144,13 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     scalar_kind = context_subspace_kind(quantity, subspace, axis)
     if scalar_kind is None:
         return URIRef(quantity.uri)
-    pose_part = quantity.type in POSE_KINDS and subspace in _POSE_PART_SUBSPACES
+    pose_part = quantity.type in POSE_KINDS and subspace in POSE_PART_SUBSPACES
     if subspace is None:
         view_type, view_subspace = None, None
     elif pose_part:
-        view_type, view_subspace = MAP_EXT.PoseCoordinateView, _POSE_PART_SUBSPACES[subspace]
+        view_type, view_subspace = MAP_EXT.PoseCoordinateView, POSE_PART_SUBSPACES[subspace]
     else:
-        view_type, view_subspace = _COMPOSITE_PART_VIEWS[(quantity.type, subspace)]
+        view_type, view_subspace = COMPOSITE_PART_VIEWS[(quantity.type, subspace)]
     suffix = ".".join(part for part in (subspace, axis) if part is not None)
     node = URIRef(f"{quantity.uri}.{suffix}")
     position = quantity.value.position if isinstance(quantity.value, PoseCoordinate) else None
@@ -162,7 +162,7 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
         and position.ref is None
         and any(element.ref is not None for element in position.coords.values)
     ):
-        element = dict(zip(("x", "y", "z"), position.coords.values))[axis]
+        element = position.coords.values["xyz".index(axis)]
         if element.ref is not None:
             return emit_context_ref_node(em, element.ref, quantity, axis)
         return node

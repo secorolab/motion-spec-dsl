@@ -25,10 +25,10 @@ from motion_spec_dsl.rdf_parser.vocab import SHAPES
 
 log = logging.getLogger(__name__)
 
-_ANSI = re.compile("\x1b\\[[0-9;]*m")
+ANSI = re.compile("\x1b\\[[0-9;]*m")
 
 # "warning" is wider than the level column
-_LEVEL_NAMES = {"WARNING": "warn", "CRITICAL": "error"}
+LEVEL_NAMES = {"WARNING": "warn", "CRITICAL": "error"}
 
 
 class LevelNameFilter(logging.Filter):
@@ -39,7 +39,7 @@ class LevelNameFilter(logging.Filter):
         self.labels = labels
 
     def filter(self, record: logging.LogRecord) -> bool:
-        level = _LEVEL_NAMES.get(record.levelname, record.levelname.lower())
+        level = LEVEL_NAMES.get(record.levelname, record.levelname.lower())
         record.levelname = self.labels.get(level, level)
         return True
 
@@ -53,8 +53,8 @@ def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None
         handler = logging.StreamHandler()
         labels = json.loads(os.environ.get("MOTION_SPEC_LOG_LEVELS") or "{}")
         if not handler.stream.isatty():
-            pattern = _ANSI.sub("", pattern)
-            labels = {level: _ANSI.sub("", label) for level, label in labels.items()}
+            pattern = ANSI.sub("", pattern)
+            labels = {level: ANSI.sub("", label) for level, label in labels.items()}
         handler.setFormatter(logging.Formatter(pattern, datefmt=os.environ.get("MOTION_SPEC_LOG_DATEFMT") or None))
         handler.addFilter(LevelNameFilter(labels))
         log.addHandler(handler)

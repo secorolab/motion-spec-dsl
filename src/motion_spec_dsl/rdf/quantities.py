@@ -80,7 +80,6 @@ from motion_spec_dsl.rdf.emission import (
     declared_uri,
     emit_quantity_kind,
     emit_scalar_quantity,
-    emit_view,
     owned_uri,
 )
 from motion_spec_dsl.rdf.expressions import (
@@ -98,6 +97,7 @@ from motion_spec_dsl.rdf.geometry import (
     emit_snapshot_geometry_metadata,
     emit_wrench_coordinate,
     frame_origin,
+    map_view,
     record_pose_component,
     view_node,
 )
@@ -123,7 +123,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
     TIME,
 )
 
-_COORDINATE_PREDICATES = {
+COORDINATE_PREDICATES = {
     "x": URI_GEOM_PRED_X,
     "y": URI_GEOM_PRED_Y,
     "z": URI_GEOM_PRED_Z,
@@ -132,7 +132,7 @@ _COORDINATE_PREDICATES = {
     "beta": URI_GEOM_PRED_BETA,
     "gamma": URI_GEOM_PRED_GAMMA,
 }
-_DIRECTION_COSINE_PREDICATES = (
+DIRECTION_COSINE_PREDICATES = (
     URI_GEOM_PRED_DIRECTION_COSINE_X,
     URI_GEOM_PRED_DIRECTION_COSINE_Y,
     URI_GEOM_PRED_DIRECTION_COSINE_Z,
@@ -159,6 +159,20 @@ def add_literal_list_once(em: Emission, node: URIRef, predicate: URIRef, values:
     """An RDF list mints fresh blank nodes, so a shared context emitted per motion lists it once."""
     if (node, predicate, None) not in em.graph:
         add_literal_list_pred(em.graph, node, predicate, values)
+
+
+def emit_direction_cosines(em: Emission, node: URIRef, cosine) -> None:
+    """A direction-cosine orientation's three axis columns, each a literal list."""
+    for coords, predicate in zip((cosine.x_axis, cosine.y_axis, cosine.z_axis), DIRECTION_COSINE_PREDICATES):
+        add_literal_list_once(em, node, predicate, tuple(float(e.value) for e in coords.values))
+
+
+def emit_after_event_schedule(em: Emission, schedule_node: URIRef, node: URIRef, event: Any) -> None:
+    """A temporal constraint scheduling NODE after EVENT."""
+    em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_AFTER_EVT))
+    em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_TC))
+    em.graph.add((schedule_node, URI_TIME_PRED_OF_CONSTRAINT, node))
+    em.graph.add((schedule_node, URI_TIME_PRED_AFTER_EVT, URIRef(event.uri)))
 
 
 def emit_duration_measure(em: Emission, node: URIRef, value: Measure) -> None:
@@ -246,11 +260,7 @@ def emit_world_quantities(em: Emission, world_qtys: dict[str, WorldQuantity]) ->
                 )
                 em.graph.add((observer, EST["filter-constant"], filter_constant))
             for event in geo_prop_events(props, "re-tare-on"):
-                schedule_node = URIRef(f"{node}-retare-{event.name}-schedule")
-                em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_AFTER_EVT))
-                em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_TC))
-                em.graph.add((schedule_node, URI_TIME_PRED_OF_CONSTRAINT, node))
-                em.graph.add((schedule_node, URI_TIME_PRED_AFTER_EVT, URIRef(event.uri)))
+                emit_after_event_schedule(em, URIRef(f"{node}-retare-{event.name}-schedule"), node, event)
             continue
         for rdf_type in spec.rdf_types:
             em.graph.add((node, RDF.type, rdf_type))
@@ -372,7 +382,7 @@ def emit_coordinate_components(
     if all(element.ref is None for _, element in elements):
         for label, element in elements:
             em.graph.add(
-                (container_node, _COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
+                (container_node, COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
             )
         return
     for label, element in elements:
@@ -388,12 +398,7 @@ def emit_coordinate_components(
                 em.graph.remove((subobject, QUDT_SCHEMA.unit, None))
                 em.graph.add((subobject, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
             em.graph.add((subobject, QUDT_SCHEMA.value, Literal(float(element.value), datatype=XSD.double)))
-        view = URIRef(f"{name_prefix}.{label}-view")
-        emit_view(em, view)
-        em.graph.add((view, MAP.superobject, superobject))
-        em.graph.add((view, MAP.subobject, subobject))
-        em.graph.add((view, MAP.subspace, subspace))
-        em.graph.add((view, MAP.axis, MAP[label]))
+        map_view(em, URIRef(f"{name_prefix}.{label}-view"), None, superobject, subobject, subspace, label)
 
 
 def emit_pose_parts(
@@ -430,18 +435,13 @@ def emit_pose_parts(
         em.graph.add((pose_relation, RDF.type, URI_GEOM_TYPE_ORIENT_REF))
         em.graph.add((pose_relation, URI_GEOM_PRED_OF_POSITION, position_relation))
         em.graph.add((pose_relation, URI_GEOM_PRED_OF_ORIENT, orientation_relation))
-    for coord, subobject, subspace, label in (
-        (position_node, position_relation, MAP_EXT.position, "position"),
-        (orientation_node, orientation_relation, MAP_EXT.orientation, "orientation"),
-    ):
-        # relations pool by frame pair: each pose needs its own view
-        view = URIRef(f"{node}-{label}-view")
-        emit_view(em, view)
-        em.graph.add((view, RDF.type, MAP_EXT.PoseCoordinateView))
-        em.graph.add((view, MAP.superobject, node))
-        em.graph.add((view, MAP.subobject, subobject))
-        em.graph.add((view, MAP.subspace, subspace))
-        em.component_views.setdefault((coord, label), view)
+    # relations pool by frame pair: each pose needs its own view
+    position_view = URIRef(f"{node}-position-view")
+    map_view(em, position_view, MAP_EXT.PoseCoordinateView, node, position_relation, MAP_EXT.position)
+    em.component_views.setdefault((position_node, "position"), position_view)
+    orientation_view = URIRef(f"{node}-orientation-view")
+    map_view(em, orientation_view, MAP_EXT.PoseCoordinateView, node, orientation_relation, MAP_EXT.orientation)
+    em.component_views.setdefault((orientation_node, "orientation"), orientation_view)
     return position_node, orientation_node
 
 
@@ -494,7 +494,7 @@ def emit_context_quantities(
             em.graph.add((reference, RDF.type, QUDT_SCHEMA.Quantity))
             if value_kind is not None and value_kind != URI_GEOM_TYPE_POSE:
                 em.graph.add((reference, QUDT_SCHEMA.hasQuantityKind, value_kind))
-            if value_kind == URI_GEOM_TYPE_POSE:
+            elif value_kind == URI_GEOM_TYPE_POSE:
                 em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
                 em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
                 pose_relation = emit_declared_pose_frame_metadata(em, reference, quantity)
@@ -591,12 +591,12 @@ def emit_context_quantities(
                     em, node, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
                 )
             position_node, orientation_node = emit_pose_parts(em, node, quantity, pose_relation, orientation)
-            for part, ref, part_node in (
-                ("position", position.ref, position_node),
-                ("orientation", orientation.ref if orientation.relative is None else None, orientation_node),
-            ):
-                if ref is not None:
-                    em.graph.add((part_node, CSTR["reference-value"], emit_context_ref_node(em, ref, quantity, part)))
+            if position.ref is not None:
+                position_ref = emit_context_ref_node(em, position.ref, quantity, "position")
+                em.graph.add((position_node, CSTR["reference-value"], position_ref))
+            if orientation.ref is not None and orientation.relative is None:
+                orientation_ref = emit_context_ref_node(em, orientation.ref, quantity, "orientation")
+                em.graph.add((orientation_node, CSTR["reference-value"], orientation_ref))
             if position.ref is None:
                 emit_coordinate_components(
                     em,
@@ -637,11 +637,7 @@ def emit_context_quantities(
                 em.graph.add((composition, GEOM_OP.in2, in2))
                 em.graph.add((composition, GEOM_OP.composite, orientation_node))
                 if relative.direction_cosine is not None:
-                    cosine = relative.direction_cosine
-                    for coords, predicate in zip(
-                        (cosine.x_axis, cosine.y_axis, cosine.z_axis), _DIRECTION_COSINE_PREDICATES
-                    ):
-                        add_literal_list_once(em, delta_node, predicate, tuple(float(e.value) for e in coords.values))
+                    emit_direction_cosines(em, delta_node, relative.direction_cosine)
                 else:
                     if relative.quat is not None:
                         coords, labels, unit = relative.quat.xyzw, ("x", "y", "z", "w"), None
@@ -652,7 +648,7 @@ def emit_context_quantities(
                         em.graph.add((delta_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
                     for label, element in zip(labels, coords.values):
                         em.graph.add(
-                            (delta_node, _COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
+                            (delta_node, COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
                         )
             elif orientation.ref is None:
                 if orientation.quat is not None:
@@ -669,11 +665,7 @@ def emit_context_quantities(
                         orientation_node,
                     )
                 elif orientation.direction_cosine is not None:
-                    cosine = orientation.direction_cosine
-                    for coords, predicate in zip(
-                        (cosine.x_axis, cosine.y_axis, cosine.z_axis), _DIRECTION_COSINE_PREDICATES
-                    ):
-                        add_literal_list_once(em, orientation_node, predicate, tuple(float(e.value) for e in coords.values))
+                    emit_direction_cosines(em, orientation_node, orientation.direction_cosine)
                 else:
                     euler = orientation.euler
                     symbolic = any(element.ref is not None for element in euler.angles.values)
@@ -730,11 +722,7 @@ def emit_context_quantities(
                     emit_snapshot_geometry_metadata(em, out_node, quantity)
                 snap_source = out_node
             em.graph.add((node, PROV.wasDerivedFrom, snap_source))
-            schedule_node = URIRef(f"{node}-schedule")
-            em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_AFTER_EVT))
-            em.graph.add((schedule_node, RDF.type, URI_TIME_TYPE_TC))
-            em.graph.add((schedule_node, URI_TIME_PRED_OF_CONSTRAINT, node))
-            em.graph.add((schedule_node, URI_TIME_PRED_AFTER_EVT, URIRef(value.trigger.uri)))
+            emit_after_event_schedule(em, URIRef(f"{node}-schedule"), node, value.trigger)
             em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
             if quantity.type == QuantityType.Pose:
                 emit_declared_pose_frame_metadata(em, node, quantity)

@@ -22,9 +22,8 @@ def validate_detects(model: Model) -> None:
         for pair in quantity.props.pairs:
             if pair.key == "of" and pair.frame is not None:
                 subjects[id(pair.frame)] = id(quantity)
-    motions = get_children_of_type(GuardedMotion, model)
     observed = set()
-    for motion in motions:
+    for motion in get_children_of_type(GuardedMotion, model):
         declared = {id(act) for act in motion.detects}
         for act in motion.detects:
             for target in act.targets:

@@ -127,14 +127,11 @@ def controller_solver(handler: ConstraintHandler, controller: ControllerEntry | 
     if resolved.solver is not None:
         explicit = resolved.solver.solver
         return explicit.ref.solver if isinstance(explicit, SolverAlias) else explicit
-    solvers = [
-        solver
-        for item in handler.solvers
-        if isinstance(
-            solver := item.ref.solver if isinstance(item, SolverAlias) else item,
-            (SerialChainSolver, CommandForwardingSolver),
-        )
-    ]
+    solvers = []
+    for item in handler.solvers:
+        solver = item.ref.solver if isinstance(item, SolverAlias) else item
+        if isinstance(solver, (SerialChainSolver, CommandForwardingSolver)):
+            solvers.append(solver)
     if len(solvers) == 1:
         return solvers[0]
     forwarding = resolved.type == ControllerType.FeedForward
@@ -162,17 +159,13 @@ def constraint_view_subspace(constraint: ConstraintSpecification) -> str | None:
     if form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
         binary = view.binary
         kinds = (geometric_operand_kind(binary.left), geometric_operand_kind(binary.right))
-        if form == ViewForm.ProjectionOn:
-            op_type = GEOMETRIC_PROJECTION_OPS.get(kinds)
-        elif (
-            GEOMETRIC_DISTANCE_OPS.get(kinds) == "PointLineToLinearDistance"
-            and (wrt := geo_prop(binary.left.props, GeometricPropKey.Wrt)) is not None
-            and wrt == geo_prop(binary.right.props, GeometricPropKey.Of)
-        ):
-            op_type = BODY_LINE_DISTANCE_OP
-        else:
-            op_type = GEOMETRIC_DISTANCE_OPS.get(kinds)
-        return GEOMETRIC_DISTANCE_SUBSPACE.get(op_type) if op_type else None
+        table = GEOMETRIC_PROJECTION_OPS if form == ViewForm.ProjectionOn else GEOMETRIC_DISTANCE_OPS
+        op_type = table.get(kinds)
+        if op_type == "PointLineToLinearDistance":
+            wrt = geo_prop(binary.left.props, GeometricPropKey.Wrt)
+            if wrt is not None and wrt == geo_prop(binary.right.props, GeometricPropKey.Of):
+                op_type = BODY_LINE_DISTANCE_OP
+        return GEOMETRIC_DISTANCE_SUBSPACE.get(op_type)
     quantity = view.quantity
     if view.subspace is None:
         if isinstance(quantity, WorldQuantity):

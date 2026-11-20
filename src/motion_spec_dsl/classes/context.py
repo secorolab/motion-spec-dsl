@@ -270,7 +270,7 @@ class QOpNode:
     operands: list
 
 
-_CHAIN_OPS = {"+": "add", "-": "subtract", "*": "multiply", "/": "divide"}
+CHAIN_OPS = {"+": "add", "-": "subtract", "*": "multiply", "/": "divide"}
 
 
 def op_tree(node):
@@ -291,12 +291,13 @@ def op_tree(node):
     for step in node.tail:
         operand = op_tree(step.operand)
         if step.op in ("+", "*"):
-            group = [acc] if group is None else group
+            if group is None:
+                group = [acc]
             group.append(operand)
-            acc = QOpNode(_CHAIN_OPS[step.op], group)
+            acc = QOpNode(CHAIN_OPS[step.op], group)
         else:
             group = None
-            acc = QOpNode(_CHAIN_OPS[step.op], [acc, operand])
+            acc = QOpNode(CHAIN_OPS[step.op], [acc, operand])
     return acc
 
 
@@ -342,23 +343,15 @@ class DirectionBetween:
 
 def geo_prop(props: GeometricProps | None, key: str) -> str | None:
     """The IRI geometric prop KEY of PROPS names, or None."""
-    if not isinstance(props, GeometricProps):
-        return None
-    for pair in props.pairs:
-        if pair.key == key:
-            target = pair.frame or pair.joint or pair.sensor or pair.agent or pair.quantity
-            return str(target.uri) if target is not None else None
-    return None
+    target = geo_prop_value(props, key)
+    return str(target.uri) if target is not None else None
 
 
 def geo_prop_events(props: GeometricProps | None, key: str) -> list:
     """The events geometric prop KEY of PROPS lists, or none."""
     if not isinstance(props, GeometricProps):
         return []
-    for pair in props.pairs:
-        if pair.key == key:
-            return list(pair.events)
-    return []
+    return next((pair.events for pair in props.pairs if pair.key == key), [])
 
 
 def geo_prop_value(props: GeometricProps | None, key: str) -> object | None:
@@ -381,9 +374,10 @@ def geo_prop_value(props: GeometricProps | None, key: str) -> object | None:
 def pose_frame_names(quantity) -> tuple[str, str, str] | None:
     """A pose's (of, wrt, as-seen-by) frames, through a snapshot's source when it states none."""
     props = quantity.props
-    if geo_prop(props, "of") is None and isinstance(quantity.value, (SnapshotValue, ConfigValue)):
-        props = quantity.value.source.quantity.props
     of_frame = geo_prop(props, "of")
+    if of_frame is None and isinstance(quantity.value, (SnapshotValue, ConfigValue)):
+        props = quantity.value.source.quantity.props
+        of_frame = geo_prop(props, "of")
     wrt_frame = geo_prop(props, "wrt")
     if of_frame is None or wrt_frame is None:
         return None

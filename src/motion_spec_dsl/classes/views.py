@@ -75,7 +75,7 @@ COMPOSITE_PART_KINDS = {
     (QuantityType.Wrench, "force"): QuantityType.Force,
     (QuantityType.Wrench, "torque"): QuantityType.Torque,
 }
-_LINE_LINE_OPS = {"LineLineToLinearDistance", "LineOnLineProjection"}
+LINE_LINE_OPS = {"LineLineToLinearDistance", "LineOnLineProjection"}
 
 
 def context_subspace_kind(quantity: ContextQuantity, subspace: str | None, axis: str | None) -> Any:
@@ -232,9 +232,11 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
         ]
         return WorldQuantity(motion, WorldQuantityType.Pose, f"distance-{motion.name}-{constraint.name}", GeometricProps(None, pairs))
     if form in ANGLE_VIEW_FORMS:
-        planes = (form == ViewForm.PlaneAngle, form != ViewForm.Alignment)
         frames = []
-        for ref, is_plane in zip((binary.left, binary.right), planes):
+        for ref, is_plane in (
+            (binary.left, form == ViewForm.PlaneAngle),
+            (binary.right, form != ViewForm.Alignment),
+        ):
             operand = ref.ref if isinstance(ref, ContextQuantityAlias) else ref
             direction = geo_prop_value(operand.props, GeometricPropKey.Normal) if is_plane else operand
             direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
@@ -244,7 +246,7 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
     op_type = table[(geometric_operand_kind(binary.left), geometric_operand_kind(binary.right))]
     stem = f"geo-distance-{motion.name}-{constraint.name}"
     primitive = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
-    if op_type in _LINE_LINE_OPS:
+    if op_type in LINE_LINE_OPS:
         line_a = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
         direction = geo_prop_value(line_a.props, GeometricPropKey.Along)
         direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
@@ -273,22 +275,27 @@ def pose_frame_source(quantity: ContextQuantity, constraints: list, world_quanti
     value = quantity.value
     sources = []
     for sibling in quantity.parent.declaration:
-        if isinstance(sibling, ContextQuantity) and isinstance(sibling.value, PathValue):
-            endpoints = path_pose_endpoints(sibling)
-            if quantity in endpoints:
-                sources += [(pose_frame_names(endpoint), endpoint) for endpoint in endpoints]
+        if not isinstance(sibling, ContextQuantity) or not isinstance(sibling.value, PathValue):
+            continue
+        endpoints = path_pose_endpoints(sibling)
+        if quantity in endpoints:
+            sources += endpoints
     relative = value.orientation.relative
     if relative is not None and relative.base.quantity is not None:
-        sources.append((pose_frame_names(relative.base.quantity), relative.base.quantity))
+        sources.append(relative.base.quantity)
     for ref in (value.position.ref, value.orientation.ref):
         if ref is not None and ref.quantity is not None:
-            sources.append((pose_frame_names(ref.quantity), ref.quantity))
+            sources.append(ref.quantity)
     for constraint in constraints:
         reference = constraint.expr.reference if isinstance(constraint.expr, EqualityConstraint) else None
         if reference is None or reference.quantity is None or reference.quantity.name != quantity.name:
             continue
         target = constraint_carrier(constraint, world_quantities)
         if target is not None:
-            sources.append((pose_frame_names(target), target))
+            sources.append(target)
             break
-    return next(((names, source) for names, source in sources if names is not None), None)
+    for source in sources:
+        names = pose_frame_names(source)
+        if names is not None:
+            return names, source
+    return None

@@ -52,11 +52,9 @@ def alignment_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -
     its own op chain, and a bound and a target at one value drive different rows.
     """
     binary = constraint.view.binary
-    operands = [
-        operand.ref if isinstance(operand, ContextQuantityAlias) else operand
-        for operand in (binary.left, binary.right)
-    ]
-    stem = f"alignment-{operands[0].name}-{operands[1].name}"
+    left = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
+    right = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
+    stem = f"alignment-{left.name}-{right.name}"
     expr = constraint.expr
     if isinstance(expr, EqualityConstraint):
         refs = [expr.reference]

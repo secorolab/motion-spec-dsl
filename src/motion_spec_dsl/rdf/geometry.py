@@ -66,7 +66,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
     RBDYN_ENT,
 )
 
-_WHOLE_VIEW_TYPES = {
+WHOLE_VIEW_TYPES = {
     WorldQuantityType.Pose,
     WorldQuantityType.VelocityTwist,
     WorldQuantityType.Wrench,
@@ -462,7 +462,7 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
     quantity = view.quantity
     if not isinstance(quantity, WorldQuantity):
         return owned_uri(em, quantity.name, owner)
-    if view.subspace is None and quantity.type in _WHOLE_VIEW_TYPES:
+    if view.subspace is None and quantity.type in WHOLE_VIEW_TYPES:
         return URIRef(quantity.uri)
     subspace = str(view.subspace)
     axis = str(view.axis) if view.axis is not None else None
@@ -481,14 +481,12 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
             map_view(em, view_uri, None, URIRef(quantity.uri), scalar_uri, map_subspace, axis)
     elif pose and mapped in {"distance", "position"} and axis is None:
         register_pose_part_view(em, scalar_uri, quantity, "position", owner)
+        return component_view(em, URIRef(quantity.uri), "position")
     elif pose and mapped in {"orientation", "rotation"} and axis is None:
         register_pose_part_view(em, scalar_uri, quantity, "orientation", owner)
+        return component_view(em, URIRef(quantity.uri), "orientation")
     elif axis is not None or (quantity.type == WorldQuantityType.Wrench and mapped in {"force", "torque"}):
         register_world_component_view(em, scalar_uri, quantity, mapped, axis, owner)
-    if pose and axis is None and mapped in {"distance", "position"}:
-        return component_view(em, URIRef(quantity.uri), "position")
-    if pose and axis is None and mapped in {"orientation", "rotation"}:
-        return component_view(em, URIRef(quantity.uri), "orientation")
     return scalar_uri
 
 
