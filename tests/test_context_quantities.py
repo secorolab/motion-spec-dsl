@@ -8,12 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from rdflib.namespace import RDF, SOSA
 from rdf_utils.models.vocab import URI_DISTRIB_PRED_FROM_DISTRIB, URI_DISTRIB_TYPE_SAMPLED_QUANTITY
+from rdflib.namespace import RDF, SOSA
+from support import BASE, BASE_TEXT, CTRL, HOLD, MODELS, SNAPSHOT, SPEC, TWIST
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     ALGO_EXT,
     CSTR_EXT,
     GEOM_OP,
@@ -22,7 +23,6 @@ from motion_spec_dsl.rdf_parser.vocab import (
     QUDT_SCHEMA,
     TIME,
 )
-from support import BASE, BASE_TEXT, CTRL, HOLD, MODELS, SNAPSHOT, SPEC, TWIST
 
 PATH_INPUTS = (
     ",\n        direction up { as-seen-by: <kinova.base_link.base_link_origin> } = (0, 0, 1)"

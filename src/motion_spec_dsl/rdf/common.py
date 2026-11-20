@@ -10,17 +10,11 @@ from motion_spec_dsl.classes.constraints import (
     ConstraintSpecification,
     ViewForm,
     expr_refs,
-    view_form,
 )
 from motion_spec_dsl.classes.context import (
     ContextQuantity,
-    ContextQuantityAlias,
     WorldQuantity,
     WorldQuantityType,
-)
-from motion_spec_dsl.classes.controller_semantics import (
-    alignment_is_pointwise,
-    constraint_view_subspace,
 )
 
 AXIS_VECTORS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
@@ -48,22 +42,18 @@ def alignment_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -
     its own op chain, and a bound and a target at one value drive different rows.
     """
     binary = constraint.view.binary
-    left = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
-    right = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
-    stem = f"alignment-{left.name}-{right.name}"
+    stem = f"alignment-{binary.left.resolved.name}-{binary.right.resolved.name}"
     for ref in expr_refs(constraint.expr):
         # all zero targets are one geometry
         if ref.bare is not None:
             token = None if ref.bare.value == 0.0 else f"{ref.bare.value}{ref.bare.unit}"
-        elif isinstance(ref.quantity, ContextQuantityAlias):
-            token = ref.quantity.ref.name
         elif isinstance(ref.quantity, ContextQuantity):
-            token = ref.quantity.name
+            token = ref.quantity.resolved.name
         else:
             token = None
         if token is not None:
             stem = f"{stem}-{token}"
-    if not alignment_is_pointwise(constraint):
+    if not constraint.alignment_is_pointwise:
         stem = f"{stem}-cone"
     return scalar_id(quantity, stem, None)
 
@@ -76,23 +66,21 @@ def norm_id(quantity: WorldQuantity, subspace: str, across: str | None) -> str:
 
 def constraint_scalar_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -> str:
     """The id of the scalar a plain or norm view reads; angle views are the caller's."""
-    subspace = constraint_view_subspace(constraint)
+    subspace = constraint.view_subspace
     view = constraint.view
-    if view_form(constraint) == ViewForm.Norm:
+    if constraint.view_form == ViewForm.Norm:
         across = view.norm.across.quantity if view.norm.across is not None else None
-        if isinstance(across, ContextQuantityAlias):
-            across = across.ref
-        return norm_id(quantity, subspace, across.name if across is not None else None)
+        return norm_id(quantity, subspace, across.resolved.name if across is not None else None)
     return scalar_id(quantity, subspace, str(view.axis) if view.axis is not None else None)
 
 
 def gradient_scalar_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -> str | None:
     """The id of the gradient direction a view publishes; None for an axis, distance or point target."""
-    form = view_form(constraint)
-    if form == ViewForm.Alignment and alignment_is_pointwise(constraint):
+    form = constraint.view_form
+    if form == ViewForm.Alignment and constraint.alignment_is_pointwise:
         return None
     if form in ANGLE_VIEW_FORMS:
         return f"{alignment_id(quantity, constraint)}-gradient"
     if form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
-        return f"{scalar_id(quantity, constraint_view_subspace(constraint), None)}-gradient"
+        return f"{scalar_id(quantity, constraint.view_subspace, None)}-gradient"
     return None

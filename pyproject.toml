@@ -43,6 +43,10 @@ packages = ["src/motion_spec_dsl"]
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.lint.per-file-ignores]
+# rdflib DefinedNamespace declares `_extras` as a list
+"src/motion_spec_dsl/vocab.py" = ["RUF012"]
+
 [tool.pytest.ini_options]
 filterwarnings = [
     "error::DeprecationWarning",

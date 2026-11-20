@@ -36,13 +36,23 @@ class SceneRefProvider(InstancedRefScopeProvider):
             return target
         name = obj_ref.obj_name
         tail = f".{name}"
-        # instances, not template internals, carry world identity
+        model = get_model(obj)
+        loaded = get_included_models(model)
+        # one walk per class and import set, not one per reference
+        indexes = model.__dict__.setdefault("_scene_ref_index", {})
+        key = (obj_ref.cls, tuple(id(included) for included in loaded))
+        if key not in indexes:
+            index = indexes[key] = {}
+            for included in loaded:
+                for node in get_children(lambda node: textx_isinstance(node, obj_ref.cls), included):
+                    # instances, not template internals, carry world identity
+                    if get_parent_of_type(KinematicTreeTemplate, node) is None:
+                        qualified = fqn(node)
+                        index.setdefault(qualified.rpartition(".")[2], []).append((qualified, node))
         matched_nodes = [
             node
-            for loaded in get_included_models(get_model(obj))
-            for node in get_children(lambda node: textx_isinstance(node, obj_ref.cls), loaded)
-            if f".{fqn(node)}".endswith(tail)
-            and get_parent_of_type(KinematicTreeTemplate, node) is None
+            for qualified, node in indexes[key].get(name.rpartition(".")[2], [])
+            if f".{qualified}".endswith(tail)
         ]
         if not matched_nodes:
             return None

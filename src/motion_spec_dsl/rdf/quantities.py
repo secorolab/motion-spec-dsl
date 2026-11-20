@@ -104,7 +104,7 @@ from motion_spec_dsl.rdf.geometry import (
     view_node,
 )
 from motion_spec_dsl.rdf.model import CONTEXT_COMPOSITE_WORLD_TYPE, SCALAR_UNIT, WORLD_SPECS
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     AGN,
     CSTR,
     EST,
@@ -612,7 +612,7 @@ def emit_context_quantities(
             if orientation.relative is not None:
                 relative = orientation.relative
                 base = relative.base.quantity
-                base_node = URIRef((base.ref if isinstance(base, ContextQuantityAlias) else base).uri)
+                base_node = URIRef(base.resolved.uri)
                 of_frame, _wrt_frame, base_as_seen_by = pose_frame_names(base)
                 of_frame_node = owned_uri(em, of_frame, base)
                 base_as_seen_by_node = owned_uri(em, base_as_seen_by, base)

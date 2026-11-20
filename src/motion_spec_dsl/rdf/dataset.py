@@ -15,9 +15,9 @@ from motion_spec_dsl.classes.constraint_handler import (
     motion_context_quantities,
     motion_world_quantities,
     resolved_constraint_items,
+    scoped_contexts,
 )
 from motion_spec_dsl.classes.context import QuantityType
-from motion_spec_dsl.classes.controller_semantics import constraint_view_subspace
 from motion_spec_dsl.classes.motion_spec import ContextSpec, ExecutionContext, GuardedMotion, Model
 from motion_spec_dsl.classes.ros import Ros
 from motion_spec_dsl.rdf.common import scalar_id
@@ -39,7 +39,7 @@ from motion_spec_dsl.rdf.quantities import (
 )
 from motion_spec_dsl.rdf.solvers import emit_solvers
 from motion_spec_dsl.rdf.views import emit_map_operations, emit_path_following, emit_scalar_views
-from motion_spec_dsl.rdf_parser.vocab import ALGO_EXT, QUDT_SCHEMA
+from motion_spec_dsl.vocab import ALGO_EXT, QUDT_SCHEMA
 
 COERCIBLE_DATATYPES = (XSD.double, XSD.integer)
 
@@ -91,9 +91,10 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
         context[handler.ns_prefix] = handler.ns.uri
         em.dataset.bind(motion.ns_prefix, motion.ns.uri)
         context[motion.ns_prefix] = motion.ns.uri
-        context_quantities = motion_context_quantities(em.models, motion, handler)
-        world_qtys = motion_world_quantities(em.models, motion, handler, context_quantities)
+        contexts = scoped_contexts(em.models, motion, handler)
         constraints = resolved_constraint_items(motion, handler)
+        context_quantities = motion_context_quantities(contexts, constraints, handler)
+        world_qtys = motion_world_quantities(contexts, constraints, handler, context_quantities)
         emit_world_quantities(em, world_qtys)
         emit_context_quantities(em, context_quantities, constraints, world_qtys)
         all_world_qtys.update(world_qtys)
@@ -107,10 +108,10 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
         emit_solvers(em, handler, motion, world_qtys)
     for declaration, declared_node in em.derived_scalar_declarations:
         derived = derived_scalar_spec(em, declaration)
-        owner = derived.parent.parent
+        owner = derived.motion
         emit_map_operations(em, owner, [derived], all_world_qtys)
         target = resolve_constraint_quantity(em, derived, all_world_qtys)
-        scalar = owned_uri(em, scalar_id(target, constraint_view_subspace(derived), None), owner)
+        scalar = owned_uri(em, scalar_id(target, derived.view_subspace, None), owner)
         zero = owned_uri(em, f"{declaration.name}-zero", owner)
         add_quantity(em, zero, QuantityType.Distance)
         em.graph.add((zero, QUDT_SCHEMA.value, Literal(0.0, datatype=XSD.double)))

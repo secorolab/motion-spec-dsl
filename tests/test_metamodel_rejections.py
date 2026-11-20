@@ -4,10 +4,10 @@
 """Rules only the local SHACL extensions check: no DSL validation states them."""
 
 import pytest
-from rdflib import Graph, Literal, Namespace, RDF, URIRef
+from rdf_utils.namespace import URL_SECORO_MM
+from rdf_utils.resolver import install_resolver
+from rdflib import RDF, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import SH, XSD
-
-from motion_spec_dsl.rdf_parser.manifest import METAMODELS_URL, install_metamodel_resolver
 
 pyshacl = pytest.importorskip("pyshacl")
 
@@ -66,8 +66,8 @@ SECONDS = (QUDT.value, Literal(0.01, datatype=XSD.double))
     ],
 )
 def test_a_shape_accepts_or_rejects_its_focus(shape_file, shape, triples, conforms) -> None:
-    install_metamodel_resolver()
-    shapes = Graph().parse(METAMODELS_URL + shape_file, format="turtle")
+    install_resolver()
+    shapes = Graph().parse(f"{URL_SECORO_MM}/{shape_file}", format="turtle")
     shapes.add((shape, SH.targetNode, FOCUS))
     data = Graph()
     for predicate, value in triples:

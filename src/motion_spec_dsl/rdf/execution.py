@@ -21,7 +21,7 @@ from motion_spec_dsl.classes.units import DSL_UNITS
 from motion_spec_dsl.rdf.emission import Emission, emit_scalar_quantity
 from motion_spec_dsl.rdf.geometry import view_node
 from motion_spec_dsl.rdf.model import ROS
-from motion_spec_dsl.rdf_parser.vocab import EXEC, GEOM_REL, SENSORS, SOSA
+from motion_spec_dsl.vocab import EXEC, GEOM_REL, SENSORS, SOSA
 
 
 def emit_ros_action_server(em: Emission, server: RosActionServerDecl) -> None:

@@ -47,6 +47,7 @@ class WorldQuantity(NamedNamespaceObject):
         super().__init__(parent=parent, name=name)
         self.type = authored_enum(WorldQuantityType, str(type))
         self.props = props
+        self.resolved = self
         if self.type != WorldQuantityType.Wrench:
             return
         ft_sensor = geo_prop_value(props, "ft-sensor")
@@ -70,6 +71,7 @@ class WorldQuantityAlias(WorldQuantity):
     def __init__(self, parent, name, ref) -> None:
         NamedNamespaceObject.__init__(self, parent=parent, name=name or ref.name)
         self.ref = ref
+        self.resolved = ref
         self._uri = ref.uri
         self.type = ref.type
         self.props = ref.props
@@ -180,6 +182,7 @@ class ContextQuantity(NamedNamespaceObject):
         self.props = props
         self.of = of
         self.direction = direction
+        self.resolved = self
         if isinstance(value, PoseCoordinate):
             orientation = value.orientation
             relative = orientation.relative
@@ -206,6 +209,7 @@ class ContextQuantityAlias(ContextQuantity):
     def __init__(self, parent, name, ref) -> None:
         NamedNamespaceObject.__init__(self, parent=parent, name=name or ref.name)
         self.ref = ref
+        self.resolved = ref
         self._uri = ref.uri
         self.type = ref.type
         self.value = ref.value

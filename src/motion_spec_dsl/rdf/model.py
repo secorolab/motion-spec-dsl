@@ -27,7 +27,7 @@ from rdflib import URIRef
 from rdflib.namespace import SDO, SSN, XSD, DefinedNamespace, Namespace
 
 from motion_spec_dsl.classes.context import QuantityType, WorldQuantityType
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     AGN,
     ALGO_EXT,
     APP,

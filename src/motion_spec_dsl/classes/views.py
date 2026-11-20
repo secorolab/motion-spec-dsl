@@ -10,14 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from textx import get_parent_of_type
-
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
     ConstraintSpecification,
     EqualityConstraint,
     ViewForm,
-    view_form,
 )
 from motion_spec_dsl.classes.context import (
     GEOMETRIC_DISTANCE_OPS,
@@ -26,7 +23,6 @@ from motion_spec_dsl.classes.context import (
     NORM_SCALAR_TYPES,
     POSE_SUBSPACE_SCALAR_TYPES,
     ContextQuantity,
-    ContextQuantityAlias,
     ContextRef,
     DerivedScalarValue,
     GeometricPropKey,
@@ -37,7 +33,6 @@ from motion_spec_dsl.classes.context import (
     ReferenceGeneratorType,
     View,
     WorldQuantity,
-    WorldQuantityAlias,
     WorldQuantityType,
     geo_prop,
     geometric_operand_kind,
@@ -47,12 +42,7 @@ from motion_spec_dsl.classes.context import (
     quantity_axis_frame,
     scalar_type,
 )
-from motion_spec_dsl.classes.controller_semantics import (
-    alignment_is_pointwise,
-    constraint_view_subspace,
-)
 from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer
-from motion_spec_dsl.classes.motion_spec import ConstraintSection
 from motion_spec_dsl.classes.path import PathValue
 
 # an axis of a position and a distance are both metres
@@ -106,22 +96,21 @@ def constraint_kind(constraint: ConstraintSpecification) -> Any:
         return QuantityType.Duration
     if view.moving is not None or view.progress is not None:
         return QuantityType.LinearVelocity
-    form = view_form(constraint)
-    subspace = constraint_view_subspace(constraint)
+    form = constraint.view_form
+    subspace = constraint.view_subspace
     axis = str(view.axis) if view.axis is not None else None
     if form is not None and form != ViewForm.Norm:
         return POSE_SUBSPACE_SCALAR_TYPES.get(subspace, subspace)
     quantity = view.quantity
     if isinstance(quantity, WorldQuantity):
-        quantity = quantity.ref if isinstance(quantity, WorldQuantityAlias) else quantity
         if form == ViewForm.Norm:
-            return NORM_SCALAR_TYPES[scalar_type(quantity, subspace, None)]
-        return scalar_type(quantity, subspace, axis)
+            return NORM_SCALAR_TYPES[scalar_type(quantity.resolved, subspace, None)]
+        return scalar_type(quantity.resolved, subspace, axis)
     if isinstance(quantity, ContextQuantity):
-        quantity = quantity.ref if isinstance(quantity, ContextQuantityAlias) else quantity
-        raw = str(view.subspace) if view.subspace is not None else None
-        kind = context_subspace_kind(quantity, raw, axis)
-        return kind if kind is not None and raw is not None else quantity.type
+        quantity = quantity.resolved
+        selected = str(view.subspace) if view.subspace is not None else None
+        kind = context_subspace_kind(quantity, selected, axis)
+        return kind if kind is not None and selected is not None else quantity.type
     return infer(op_tree(view.expr))
 
 
@@ -157,13 +146,6 @@ def existing_world_pose(world_quantities: dict, of_frame, wrt_frame) -> WorldQua
     )
 
 
-def owning_motion(constraint: ConstraintSpecification):
-    """The motion whose section holds a constraint; for a derived scalar, the context declaring it."""
-    if isinstance(constraint.parent, ContextQuantity):
-        return constraint.parent.parent
-    return get_parent_of_type(ConstraintSection, constraint).parent
-
-
 def derived_view_constraint(quantity: ContextQuantity) -> ConstraintSpecification:
     """A spec scalar's binary view, held by a constraint so it resolves as a constraint's view does."""
     view = View(None, quantity.value.view, None, None, None, None, None, None, None, None)
@@ -181,15 +163,14 @@ def leaf_gradient(leaf, world_quantities: dict) -> tuple[str, str] | None:
     if isinstance(leaf, (QuantityLeaf, ContextRef)) and leaf.bare is not None:
         return None
     quantity = leaf.quantity
-    if isinstance(quantity, ContextQuantityAlias):
-        quantity = quantity.ref
     if isinstance(quantity, ContextQuantity):
+        quantity = quantity.resolved
         if not isinstance(quantity.value, DerivedScalarValue):
             return None
         derived = derived_view_constraint(quantity)
-        form = view_form(derived)
+        form = derived.view_form
         directed = form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn) or (
-            form in ANGLE_VIEW_FORMS and not alignment_is_pointwise(derived)
+            form in ANGLE_VIEW_FORMS and not derived.alignment_is_pointwise
         )
         carrier = constraint_carrier(derived, world_quantities)
         if not directed or carrier is None:
@@ -214,11 +195,11 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
     view = constraint.view
     if view.elapsed is not None:
         return None
-    form = view_form(constraint)
+    form = constraint.view_form
     if form is None or form == ViewForm.Norm:
         return resolve_world_quantity(view.quantity, world_quantities) if view.quantity is not None else None
     binary = view.binary
-    motion = owning_motion(constraint)
+    motion = constraint.motion
     if form == ViewForm.DistanceBetween:
         start = distance_operand(binary.left, world_quantities)
         end = distance_operand(binary.right, world_quantities)
@@ -235,20 +216,16 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
             (binary.left, form == ViewForm.PlaneAngle),
             (binary.right, form != ViewForm.Alignment),
         ):
-            operand = ref.ref if isinstance(ref, ContextQuantityAlias) else ref
-            direction = operand.direction if is_plane else operand
-            direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
+            operand = ref.resolved
+            direction = operand.direction.resolved if is_plane else operand
             frames.append(geo_prop(direction.props, "as-seen-by") or geo_prop(direction.props, "wrt"))
         return existing_world_pose(world_quantities, frames[0], frames[1])
     table = GEOMETRIC_DISTANCE_OPS if form == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
     op_type = table[(geometric_operand_kind(binary.left), geometric_operand_kind(binary.right))]
     stem = f"geo-distance-{motion.name}-{constraint.name}"
-    primitive = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
+    primitive = binary.right.resolved
     if op_type in LINE_LINE_OPS:
-        line_a = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
-        direction = line_a.direction
-        direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
-        frame = geo_prop(direction.props, "as-seen-by")
+        frame = geo_prop(binary.left.resolved.direction.resolved.props, "as-seen-by")
         pairs = [
             GeoPropPair(None, GeometricPropKey.Of, frame=str(primitive.of.uri)),
             GeoPropPair(None, GeometricPropKey.Wrt, frame=frame),

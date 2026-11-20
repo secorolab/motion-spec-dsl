@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from rdf_utils.models.geom_rel import PoseModel
-from rdf_utils.models.vocab import URI_GEOM_PRED_OF_POSE
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
@@ -19,23 +18,17 @@ from motion_spec_dsl.classes.constraints import (
     ConstraintSpecification,
     EqualityConstraint,
     ViewForm,
-    view_form,
 )
 from motion_spec_dsl.classes.context import (
     GEOMETRIC_DISTANCE_RELATION,
-    ContextQuantityAlias,
     QuantityType,
     WorldQuantityType,
     geo_prop,
     pose_frame_names,
     scalar_type,
 )
-from motion_spec_dsl.classes.controller_semantics import (
-    alignment_is_pointwise,
-    constraint_view_subspace,
-)
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
-from motion_spec_dsl.classes.views import owning_motion, resolve_world_quantity
+from motion_spec_dsl.classes.views import resolve_world_quantity
 from motion_spec_dsl.rdf.common import (
     alignment_id,
     constraint_scalar_id,
@@ -64,7 +57,7 @@ from motion_spec_dsl.rdf.plans import (
     resolve_constraint_quantity,
 )
 from motion_spec_dsl.rdf.quantities import path_geometry_node
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     CSTR_HDL_EXT,
     GEOM_COORD,
     GEOM_OP,
@@ -93,11 +86,11 @@ def emit_scalar_views(
         qty = resolve_constraint_quantity(em, spec, world_qtys)
         if qty is None:
             continue
-        subspace = constraint_view_subspace(spec)
+        subspace = spec.view_subspace
         axis = str(spec.view.axis) if spec.view.axis is not None else None
         pose = qty.type == WorldQuantityType.Pose
         # a norm names no axis: the sweep below skips it
-        if view_form(spec) == ViewForm.Norm:
+        if spec.view_form == ViewForm.Norm:
             key = (constraint_scalar_id(qty, spec),)
             if key not in seen:
                 seen.add(key)
@@ -145,7 +138,7 @@ def emit_scalar_views(
         qty = resolve_constraint_quantity(em, spec, world_qtys)
         if qty is None:
             continue
-        subspace = constraint_view_subspace(spec)
+        subspace = spec.view_subspace
         axis = str(spec.view.axis) if spec.view.axis is not None else None
         if scalar_type(qty, subspace, None) in (QuantityType.Angle, QuantityType.PlaneAngle):
             add_quantity(em, owned_uri(em, scalar_id(qty, subspace, axis), motion), scalar_type(qty, subspace, axis))
@@ -177,7 +170,7 @@ def emit_map_operations(
             spec.view.quantity.name
             for spec in constraints
             if resolve_constraint_quantity(em, spec, world_qtys) is not None
-            and constraint_view_subspace(spec) == "rotation"
+            and spec.view_subspace == "rotation"
             and spec.view.axis is None
         ),
         None,
@@ -193,7 +186,7 @@ def emit_map_operations(
         qty = resolve_constraint_quantity(em, spec, world_qtys)
         if qty is None or qty.type != WorldQuantityType.Pose:
             continue
-        subspace = constraint_view_subspace(spec)
+        subspace = spec.view_subspace
         if subspace != "rotation" or spec.view.axis is None:
             continue
         axis = str(spec.view.axis)
@@ -207,10 +200,10 @@ def emit_map_operations(
         em.graph.add((op_node, GEOM_OP.angle, owned_uri(em, angle_id, motion)))
         em.graph.add((op_node, GEOM_OP.axis, GEOM_OP[axis]))
     for spec in constraints:
-        if view_form(spec) != ViewForm.DistanceBetween or spec.view.axis is not None:
+        if spec.view_form != ViewForm.DistanceBetween or spec.view.axis is not None:
             continue
         qty = resolve_constraint_quantity(em, spec, world_qtys)
-        if constraint_view_subspace(spec) != "distance":
+        if spec.view_subspace != "distance":
             continue
         distance_id = scalar_id(qty, "distance", None)
         if distance_id in em.emitted_distance_ops:
@@ -233,7 +226,7 @@ def emit_map_operations(
         policy = owned_uri(em, "coord-policy/distance-operand", None)
         for role, operand in (("start", plan.start), ("end", plan.end)):
             chosen = URIRef(operand.uri)
-            pose_relation = em.graph.value(chosen, URI_GEOM_PRED_OF_POSE)
+            pose_relation = em.component_relations.get((chosen, "pose"))
             if pose_relation is None:
                 continue
             record_coord_selection(
@@ -246,7 +239,7 @@ def emit_map_operations(
                 "distance operand: the coordinate the constraint names",
             )
     for spec in constraints:
-        form = view_form(spec)
+        form = spec.view_form
         if form not in ANGLE_VIEW_FORMS:
             continue
         qty = resolve_constraint_quantity(em, spec, world_qtys)
@@ -290,7 +283,7 @@ def emit_map_operations(
         em.graph.add((angle_op, GEOM_OP["from-directions"], rotated_node))
         em.graph.add((angle_op, GEOM_OP["from-directions"], reference))
         em.graph.add((angle_op, GEOM_OP.angle, theta_node))
-        if form == ViewForm.Alignment and alignment_is_pointwise(spec):
+        if form == ViewForm.Alignment and spec.alignment_is_pointwise:
             vector_node = owned_uri(em, f"{angle_id}-error", motion)
             add_quantity(em, vector_node, QuantityType.FreeVector)
             em.graph.add((vector_node, RDF.type, GEOM_COORD.VectorXYZ))
@@ -310,10 +303,10 @@ def emit_map_operations(
         em.graph.add((gradient_op, GEOM_OP.in2, reference))
         em.graph.add((gradient_op, GEOM_OP_EXT.gradient, gradient_node))
     for spec in constraints:
-        if view_form(spec) not in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
+        if spec.view_form not in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
             continue
         qty = resolve_constraint_quantity(em, spec, world_qtys)
-        distance_id = scalar_id(qty, constraint_view_subspace(spec), None)
+        distance_id = scalar_id(qty, spec.view_subspace, None)
         if distance_id in em.emitted_geometric_distance_ops:
             continue
         em.emitted_geometric_distance_ops.add(distance_id)
@@ -357,17 +350,14 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
     for spec in constraints:
         operand = spec.view.moving or spec.view.on
         if operand is not None:
-            path = operand.path.quantity
-            followed[path.ref if isinstance(path, ContextQuantityAlias) else path] = spec
+            followed[operand.path.quantity.resolved] = spec
     for spec in constraints:
-        if not isinstance(spec.expr, EqualityConstraint):
+        if not isinstance(spec.expr, EqualityConstraint) or spec.expr.reference.quantity is None:
             continue
-        reference = spec.expr.reference.quantity
-        if isinstance(reference, ContextQuantityAlias):
-            reference = reference.ref
-        if reference is not None and reference in followed:
+        reference = spec.expr.reference.quantity.resolved
+        if reference in followed:
             raise TextXSemanticError(
-                f"'{spec.name}' pins '{owning_motion(spec).name}' to a setpoint on the path "
+                f"'{spec.name}' pins '{spec.motion.name}' to a setpoint on the path "
                 f"'{followed[reference].name}' it already follows -- a path constrains "
                 "geometry, not timing; drop the equality",
                 **get_location(spec),
@@ -376,8 +366,7 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         operand = spec.view.moving or spec.view.on or spec.view.progress
         if operand is None:
             continue
-        path = operand.path.quantity
-        path = path.ref if isinstance(path, ContextQuantityAlias) else path
+        path = operand.path.quantity.resolved
         if path in em.followed_paths:
             continue
         projection_node = declared_uri(f"projection-{path.name}", path)

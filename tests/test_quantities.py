@@ -18,7 +18,8 @@ from rdf_utils.models.vocab import (
     URI_GEOM_TYPE_ORIENT_COORD,
     URI_GEOM_TYPE_QUATERNION,
 )
-from rdf_utils.namespace import NS_MM_QUDT_QTY as QKIND, NS_MM_QUDT_UNIT as QUDT_UNIT
+from rdf_utils.namespace import NS_MM_QUDT_QTY as QKIND
+from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib import Graph, URIRef
 from rdflib.namespace import RDF
 from scene_dsl.classes.common import FloatVector
@@ -28,10 +29,11 @@ from scene_dsl.classes.geom import (
     QuaternionOrientationSpec,
 )
 from scene_dsl.rdf.geom import add_orientation_coord
+from support import BASE, BASE_TEXT, HOLD, SNAPSHOT, SPEC, TWIST, UNTIL
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     CSTR,
     CSTR_EXT,
     GEOM_COORD,
@@ -42,7 +44,6 @@ from motion_spec_dsl.rdf_parser.vocab import (
     QUDT_SCHEMA,
     TIME,
 )
-from support import BASE, BASE_TEXT, HOLD, SNAPSHOT, SPEC, TWIST, UNTIL
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,6 @@ from motion_spec_dsl.classes.context import (
     BODY_LINE_DISTANCE_OP,
     ConfigValue,
     ContextQuantity,
-    ContextQuantityAlias,
     ContextRef,
     Measure,
     QOpNode,
@@ -35,7 +34,6 @@ from motion_spec_dsl.classes.views import (
     POSE_KINDS,
     context_subspace_kind,
     leaf_gradient,
-    owning_motion,
 )
 from motion_spec_dsl.rdf.common import AXIS_VECTORS, gradient_scalar_id
 from motion_spec_dsl.rdf.emission import (
@@ -54,7 +52,7 @@ from motion_spec_dsl.rdf.plans import (
     derived_scalar_quantity,
     derived_scalar_spec,
 )
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     ALGO_EXT,
     GEOM_COORD,
     GEOM_OP,
@@ -224,11 +222,9 @@ def emit_context_ref_node(
         emit_quantity_kind(em, root, QUDT_KIND_BY_QUANTITY_TYPE[inferred])
         em.graph.add((root, QUDT_SCHEMA.unit, SCALAR_UNIT.get(inferred, QUDT_UNIT.UNITLESS)))
         return root
-    quantity = ref.quantity
-    if not isinstance(quantity, ContextQuantity):
-        return owned_uri(em, quantity.name, owner)
-    if isinstance(quantity, ContextQuantityAlias):
-        quantity = quantity.ref
+    if not isinstance(ref.quantity, ContextQuantity):
+        return owned_uri(em, ref.quantity.name, owner)
+    quantity = ref.quantity.resolved
     axis = str(ref.axis) if ref.axis is not None else None
     if ref.subspace is None and axis is not None and quantity.type not in VECTOR_COMPONENT_TYPE:
         raise TextXSemanticError(
@@ -272,7 +268,7 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
         if moved is None:
             return None
         frame = owned_uri(em, moved[0], owner)
-        quantity = node.quantity.ref if isinstance(node.quantity, ContextQuantityAlias) else node.quantity
+        quantity = node.quantity.resolved
         if not isinstance(quantity, ContextQuantity):
             if part == "moment":
                 return None
@@ -284,7 +280,7 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
         body_line = isinstance(plan, GeometricDistancePlan) and plan.op_type == BODY_LINE_DISTANCE_OP
         if part == "moment" and not body_line:
             return None
-        term = owned_uri(em, gradient_id if part == "gradient" else f"{gradient_id}-moment", owning_motion(derived))
+        term = owned_uri(em, gradient_id if part == "gradient" else f"{gradient_id}-moment", derived.motion)
         emit_direction_coordinate(em, term, frame)
         return term
     operand_paths = [f"{path}-{index}" if path else str(index) for index in range(len(node.operands))]

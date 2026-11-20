@@ -11,7 +11,7 @@ from rdf_utils.namespace import NS_MM_QUDT_QTY as QUDT_KIND
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 
 from motion_spec_dsl.classes.context import QuantityType
-from motion_spec_dsl.rdf_parser.vocab import GEOM_REL, QKIND_EXT, RBDYN_ENT
+from motion_spec_dsl.vocab import GEOM_REL, QKIND_EXT, RBDYN_ENT
 
 
 class DslUnit(NamedTuple):

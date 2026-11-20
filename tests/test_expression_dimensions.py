@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
+from support import BASE, BASE_TEXT, SNAPSHOT, SPEC, TWIST, UNTIL
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import ALGO_EXT, QUDT_QKIND, QUDT_SCHEMA
-from support import BASE, BASE_TEXT, SNAPSHOT, SPEC, TWIST, UNTIL
+from motion_spec_dsl.vocab import ALGO_EXT, QUDT_QKIND, QUDT_SCHEMA
 
 
 def test_precedence_nests_a_product_inside_a_difference_with_an_inferred_force() -> None:

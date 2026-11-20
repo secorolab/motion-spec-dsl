@@ -10,14 +10,14 @@ from rdflib.namespace import RDF
 from scene_dsl.classes.geom import Frame
 from scene_dsl.classes.ktree import KinematicTreeTemplate
 from scene_dsl.langs import build_instance_trees
+from support import BASE, BASE_TEXT, HOLD, MODELS, SNAPSHOT
 from textx import get_children_of_type, get_parent_of_type, metamodel_from_file
 from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.scoping import SceneRefProvider
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import GEOM_PATH
-from support import BASE, BASE_TEXT, HOLD, MODELS, SNAPSHOT
+from motion_spec_dsl.vocab import GEOM_PATH
 
 GRAMMAR = Path(__file__).parents[1] / "src/motion_spec_dsl/grammars/model.tx"
 

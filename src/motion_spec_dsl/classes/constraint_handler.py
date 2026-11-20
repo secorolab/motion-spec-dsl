@@ -5,26 +5,32 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
+from functools import cached_property
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdflib.namespace import Namespace
 
 from motion_spec_dsl.classes.common import NamedNamespaceObject
 from motion_spec_dsl.classes.constraints import (
-    ConstraintAlias,
     ConstraintSpecification,
+    EqualityConstraint,
     GoalStatusConstraint,
     expr_refs,
     flatten_constraint_items,
 )
 from motion_spec_dsl.classes.context import (
+    GEOMETRIC_DISTANCE_SUBSPACE,
+    JOINT_SCALAR_TYPES,
+    AngleBetweenView,
     ContextQuantity,
-    ContextQuantityAlias,
     QuantityType,
     SnapshotValue,
+    SubSpace,
+    VectorXYZ,
     WorldQuantity,
-    WorldQuantityAlias,
+    WorldQuantityType,
     authored_enum,
 )
 from motion_spec_dsl.classes.coordinates import const_value
@@ -35,6 +41,36 @@ from motion_spec_dsl.classes.motion_spec import (
     Model,
 )
 from motion_spec_dsl.classes.path import AdmittanceSpec, ProfileSpec
+
+COMMAND_TYPES = {
+    SubSpace.LinVel: QuantityType.LinearVelocity,
+    SubSpace.Position: QuantityType.LinearVelocity,
+    SubSpace.AngVel: QuantityType.AngularVelocity,
+    SubSpace.Orientation: QuantityType.AngularVelocity,
+    SubSpace.Force: QuantityType.Force,
+    SubSpace.Torque: QuantityType.Torque,
+}
+
+ANGULAR_SUBSPACES = {
+    "orientation",
+    "rotation",
+    "angular",
+    "angular-velocity",
+    "alignment",
+    "incident-angle",
+    "plane-angle",
+}
+
+LINEAR_AXES = tuple(("linear", axis) for axis in "xyz")
+ANGULAR_AXES = tuple(("angular", axis) for axis in "xyz")
+POSE_AXES = (*LINEAR_AXES, *ANGULAR_AXES)
+
+
+def infer_command_type(subspace: SubSpace | str | None) -> QuantityType | None:
+    """The command type a view subspace implies: linear or angular velocity, force, or torque."""
+    if subspace == "distance" or subspace in GEOMETRIC_DISTANCE_SUBSPACE.values():
+        return QuantityType.LinearVelocity
+    return COMMAND_TYPES.get(subspace)
 
 
 class ControllerType(StrEnum):
@@ -279,6 +315,23 @@ class MonitorEntry(NamedNamespaceObject):
             )
 
 
+@dataclass(frozen=True)
+class ControllerCommandRecord:
+    """A controller's command: the quantity and view it drives, its type, and its axes."""
+
+    controller: ControllerEntry
+    constraint: ConstraintSpecification
+    quantity: WorldQuantity | None
+    view_subspace: str | None
+    axis: str | None
+    command_type: QuantityType | None
+    controlled_axes: tuple[tuple[str, str], ...]
+    is_force_command: bool
+    is_posture_torque_command: bool
+    is_moment_command: bool
+    is_joint_impedance_command: bool = False
+
+
 class ControllerEntry(NamedNamespaceObject):
     """A PID, impedance or feed-forward controller driving a constraint."""
 
@@ -289,6 +342,114 @@ class ControllerEntry(NamedNamespaceObject):
         self.command_type = authored_enum(QuantityType, command_type) if command_type else None
         self.apply_at = apply_at
         self.solver = solver
+        self.resolved = self
+
+    @cached_property
+    def runs_on(self):
+        """The solver the controller runs on in the handler listing this entry: the one it names,
+        else the handler's one serial-chain or forwarding solver.
+
+        A mobile-platform solver is never an implicit target: it consumes a computed signal.
+        """
+        controller = self.resolved
+        if controller.solver is not None:
+            return controller.solver.solver.resolved
+        solvers = [
+            item.resolved
+            for item in self.parent.solvers
+            if isinstance(item.resolved, (SerialChainSolver, CommandForwardingSolver))
+        ]
+        if len(solvers) == 1:
+            return solvers[0]
+        forwarding = controller.type == ControllerType.FeedForward
+        candidates = [
+            solver for solver in solvers if isinstance(solver, CommandForwardingSolver) == forwarding
+        ]
+        return candidates[0] if len(candidates) == 1 else None
+
+    @cached_property
+    def command(self) -> ControllerCommandRecord:
+        """The controller's command type and the Cartesian axes it controls."""
+        controller = self.resolved
+        constraint = controller.params.constraint.constraint
+        quantity = constraint.world_quantity
+        selected = constraint.view.subspace
+        axis = constraint.view.axis
+        view_subspace = constraint.view_subspace
+        command_type = (
+            controller.command_type
+            or infer_command_type(selected)
+            or infer_command_type(view_subspace)
+        )
+        solver = controller.runs_on
+        if (
+            controller.type == ControllerType.Impedance
+            and isinstance(solver, SerialChainSolver)
+            and solver.algorithm == "IPK"
+        ):
+            return ControllerCommandRecord(
+                controller=controller,
+                constraint=constraint,
+                quantity=quantity,
+                view_subspace=view_subspace,
+                axis=str(axis) if axis is not None else None,
+                command_type=QuantityType.Torque,
+                controlled_axes=(),
+                is_force_command=False,
+                is_posture_torque_command=False,
+                is_moment_command=False,
+                is_joint_impedance_command=True,
+            )
+        if controller.type == ControllerType.Impedance:
+            command_type = (
+                QuantityType.Torque if view_subspace in ANGULAR_SUBSPACES else QuantityType.Force
+            )
+        force_command = command_type == QuantityType.Force or view_subspace == "force"
+        joint_quantity = quantity is not None and quantity.type in JOINT_SCALAR_TYPES
+        posture_torque = command_type == QuantityType.Torque and joint_quantity
+        moment_command = command_type == QuantityType.Torque and (
+            view_subspace in ("alignment", "incident-angle", "plane-angle")
+            or (quantity is not None and not joint_quantity)
+        )
+        controlled_axes: tuple[tuple[str, str], ...] = ()
+        if not (force_command or posture_torque):
+            if (
+                quantity is not None
+                and quantity.type == WorldQuantityType.Pose
+                and selected is None
+                and isinstance(constraint.expr, EqualityConstraint)
+            ):
+                controlled_axes = POSE_AXES
+            elif selected in {SubSpace.Position, SubSpace.LinVel}:
+                controlled_axes = (("linear", axis),) if axis is not None else LINEAR_AXES
+            elif selected in {SubSpace.Orientation, SubSpace.AngVel}:
+                controlled_axes = (("angular", axis),) if axis is not None else ANGULAR_AXES
+            elif view_subspace == "alignment":
+                controlled_axes = ANGULAR_AXES
+                # the reference axis spins freely
+                binary = constraint.view.binary
+                if isinstance(binary, AngleBetweenView):
+                    reference = binary.right.resolved
+                    if isinstance(reference.value, VectorXYZ):
+                        values = reference.value.coords.values
+                        free = max(range(3), key=lambda i: abs(float(values[i].value)))
+                        controlled_axes = tuple(
+                            ("angular", name) for index, name in enumerate("xyz") if index != free
+                        )
+            elif view_subspace == "distance" and selected is None:
+                controlled_axes = (("linear", "distance"),)
+        return ControllerCommandRecord(
+            controller=controller,
+            constraint=constraint,
+            quantity=quantity,
+            view_subspace=view_subspace,
+            axis=str(axis) if axis is not None else None,
+            command_type=command_type,
+            controlled_axes=controlled_axes,
+            is_force_command=force_command,
+            is_posture_torque_command=posture_torque,
+            is_moment_command=moment_command,
+        )
 
 
 class ControllerRef:
@@ -313,6 +474,7 @@ class ControllerAlias(ControllerEntry):
         controller = ref.controller
         NamedNamespaceObject.__init__(self, parent=parent, name=name or controller.name)
         self.ref = ref
+        self.resolved = controller
         self._uri = controller.uri
         # textX initializes the controller later
         self.type = authored_enum(ControllerType, str(controller.type))
@@ -437,6 +599,7 @@ class SerialChainSolver(NamedNamespaceObject):
         self.algorithm = SERIAL_CHAIN_ALGORITHMS[algorithm]
         self.limits = limits
         self.gravity_value = gravity_value
+        self.resolved = self
 
 
 class MobilePlatformSolver(NamedNamespaceObject):
@@ -448,6 +611,7 @@ class MobilePlatformSolver(NamedNamespaceObject):
         self.algorithm = MOBILE_PLATFORM_ALGORITHMS[algorithm]
         self.configuration = configuration
         self.quantity = quantity
+        self.resolved = self
 
 
 class CommandForwardingSolver(NamedNamespaceObject):
@@ -458,6 +622,7 @@ class CommandForwardingSolver(NamedNamespaceObject):
     def __init__(self, parent, name, agent) -> None:
         super().__init__(parent=parent, name=name)
         self.agent = agent
+        self.resolved = self
 
 
 SolverEntry = SerialChainSolver | MobilePlatformSolver | CommandForwardingSolver
@@ -480,6 +645,7 @@ class SolverAlias(NamedNamespaceObject):
     def __init__(self, parent, name, ref) -> None:
         super().__init__(parent=parent, name=name or ref.solver.name)
         self.ref = ref
+        self.resolved = ref.solver
         self._uri = ref.solver.uri
 
 
@@ -494,7 +660,7 @@ def resolved_constraint_items(
     specs = []
     for items in sources:
         for item in flatten_constraint_items(items):
-            spec = item.constraint if isinstance(item, ConstraintAlias) else item
+            spec = item.constraint
             if not isinstance(spec, GoalStatusConstraint) and not spec.disabled:
                 specs.append(spec)
     return specs
@@ -518,32 +684,26 @@ def scoped_contexts(
 
 
 def motion_context_quantities(
-    models, motion: GuardedMotion, handler: ConstraintHandler
+    contexts: tuple[list, list, list], constraints: list[ConstraintSpecification], handler: ConstraintHandler
 ) -> dict[str, ContextQuantity]:
-    """Every context quantity in scope for a motion; its own declarations win."""
-    shared, own, handled = scoped_contexts(models, motion, handler)
+    """Every context quantity in scope for a motion, given its `scoped_contexts` and enabled
+    constraints; its own declarations win."""
+    shared, own, handled = contexts
     own_declared = [item for ctx in own if ctx.name != "world" for item in ctx.declaration]
-    candidates = [
-        item.ref if isinstance(item, ContextQuantityAlias) else item
-        for ctx in shared
-        if ctx.name != "world"
-        for item in ctx.declaration
-    ]
+    candidates = [item.resolved for ctx in shared if ctx.name != "world" for item in ctx.declaration]
     candidates += own_declared
     candidates += [item for ctx in handled if ctx.name == "spec" for item in ctx.declaration]
-    refs = [ref for constraint in resolved_constraint_items(motion, handler) for ref in expr_refs(constraint.expr)]
+    refs = [ref for constraint in constraints for ref in expr_refs(constraint.expr)]
     for solver in handler.solvers:
-        solver = solver.ref.solver if isinstance(solver, SolverAlias) else solver
+        solver = solver.resolved
         if isinstance(solver, SerialChainSolver) and solver.gravity_value is not None:
             refs.append(solver.gravity_value.ref)
     candidates += [ref.quantity for ref in refs if ref is not None]
     for controller in handler.controllers:
-        controller = controller.ref.controller if isinstance(controller, ControllerAlias) else controller
-        profile = controller.params.profile
+        profile = controller.resolved.params.profile
         if profile is None:
             continue
-        quantity = profile.quantity
-        candidates.append(quantity.ref if isinstance(quantity, ContextQuantityAlias) else quantity)
+        candidates.append(profile.quantity.resolved)
     quantities: dict[str, ContextQuantity] = {}
     for quantity in candidates:
         if isinstance(quantity, ContextQuantity):
@@ -555,17 +715,15 @@ def motion_context_quantities(
 
 
 def motion_world_quantities(
-    models,
-    motion: GuardedMotion,
+    contexts: tuple[list, list, list],
+    constraints: list[ConstraintSpecification],
     handler: ConstraintHandler,
     context_quantities: dict[str, ContextQuantity],
 ) -> dict[str, WorldQuantity]:
-    """Every world quantity in scope for a motion; its own declarations win."""
-    shared, own, handled = scoped_contexts(models, motion, handler)
-    views = [
-        constraint.view
-        for constraint in resolved_constraint_items(motion, handler)
-    ]
+    """Every world quantity in scope for a motion, given its `scoped_contexts` and enabled
+    constraints; its own declarations win."""
+    shared, own, handled = contexts
+    views = [constraint.view for constraint in constraints]
     for quantity in context_quantities.values():
         if isinstance(quantity.value, SnapshotValue):
             views.append(quantity.value.source)
@@ -574,8 +732,7 @@ def motion_world_quantities(
         elif isinstance(quantity.value, AdmittanceSpec):
             views.append(quantity.value.force)
     for controller in handler.controllers:
-        controller = controller.ref.controller if isinstance(controller, ControllerAlias) else controller
-        views.append(controller.params.measured_derivative)
+        views.append(controller.resolved.params.measured_derivative)
     own_declared = [item for ctx in own if ctx.name == "world" for item in ctx.declaration]
     candidates = [item for ctx in shared if ctx.name == "world" for item in ctx.declaration]
     candidates += own_declared
@@ -588,13 +745,9 @@ def motion_world_quantities(
             candidates.extend((view.binary.left, view.binary.right))
     qtys: dict[str, WorldQuantity] = {}
     for item in candidates:
-        if not isinstance(item, WorldQuantity):
-            continue
-        quantity = item.ref if isinstance(item, WorldQuantityAlias) else item
-        qtys.setdefault(quantity.name, quantity)
+        if isinstance(item, WorldQuantity):
+            qtys.setdefault(item.resolved.name, item.resolved)
     for item in own_declared:
-        if not isinstance(item, WorldQuantity):
-            continue
-        quantity = item.ref if isinstance(item, WorldQuantityAlias) else item
-        qtys[quantity.name] = quantity
+        if isinstance(item, WorldQuantity):
+            qtys[item.resolved.name] = item.resolved
     return qtys

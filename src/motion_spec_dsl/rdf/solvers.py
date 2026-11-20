@@ -16,31 +16,21 @@ from textx.exceptions import TextXSemanticError
 from motion_spec_dsl.classes.constraint_handler import (
     CommandForwardingSolver,
     ConstraintHandler,
-    ControllerAlias,
     ControllerEntry,
     ControllerType,
     MobilePlatformSolver,
-    SolverAlias,
 )
 from motion_spec_dsl.classes.constraints import (
     ConstraintSpecification,
     ViewForm,
-    view_form,
 )
 from motion_spec_dsl.classes.context import (
     JOINT_SCALAR_TYPES,
     ContextQuantity,
-    ContextQuantityAlias,
     QuantityType,
     WorldQuantityType,
     geo_prop,
     scalar_type,
-)
-from motion_spec_dsl.classes.controller_semantics import (
-    alignment_is_pointwise,
-    constraint_view_subspace,
-    controller_command_record,
-    controller_solver,
 )
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
 from motion_spec_dsl.classes.units import DSL_UNITS
@@ -55,9 +45,8 @@ from motion_spec_dsl.rdf.geometry import (
 )
 from motion_spec_dsl.rdf.handlers import emit_saturation, error_scalar
 from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     AGN,
-    CSTR,
     CSTR_HDL,
     CSTR_HDL_EXT,
     GEOM_COORD,
@@ -101,20 +90,20 @@ def emit_force_command_wrench(
     add_quantity(em, signal, QuantityType.Force)
     em.graph.add((URIRef(ctrl.uri), CSTR_HDL["control-signal"], signal))
     axis = str(spec.view.axis) if spec.view.axis is not None else None
-    constrained = em.graph.value(URIRef(spec.uri), CSTR.quantity)
+    constrained = em.constraint_quantities.get(spec)
     expression = em.expression_plans.get(constrained)
     if expression is not None:
         as_seen_by, direction_node, point_node = expression.frame, expression.gradient, expression.frame
     else:
         as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
         direction_node = declared_uri(f"direction-{ctrl.name}", ctrl)
-        if qty.type == WorldQuantityType.Pose and constraint_view_subspace(spec) == "distance" and axis is None:
+        if qty.type == WorldQuantityType.Pose and spec.view_subspace == "distance" and axis is None:
             emit_pose_to_direction(em, direction_node, constrained, as_seen_by, motion, ctrl.name)
         elif axis is not None:
             emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         else:
             gradient = gradient_scalar_id(qty, spec)
-            if gradient is None and view_form(spec) != ViewForm.DistanceBetween:
+            if gradient is None and spec.view_form != ViewForm.DistanceBetween:
                 raise TextXSemanticError(
                     f"force controller '{ctrl.name}' has no line of action -- it needs an axis or a distance",
                     **get_location(ctrl),
@@ -158,13 +147,13 @@ def emit_moment_command_wrench(
     A view with no named axis, or a cone, is one couple along its expression's runtime gradient.
     A couple is reference-point independent, so no position enters the ops.
     """
-    expression = em.expression_plans.get(em.graph.value(URIRef(spec.uri), CSTR.quantity))
+    expression = em.expression_plans.get(em.constraint_quantities.get(spec))
     if expression is not None:
         as_seen_by = expression.frame
     else:
         as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
     axes = [axis for _subspace, axis in command.controlled_axes if axis is not None]
-    if expression is not None or (view_form(spec) == ViewForm.Alignment and not alignment_is_pointwise(spec)):
+    if expression is not None or (spec.view_form == ViewForm.Alignment and not spec.alignment_is_pointwise):
         axes = []
     position_node = declared_uri(f"position-moment-{ctrl.name}", ctrl)
     emit_zero_position_coordinate(em, position_node, as_seen_by, as_seen_by)
@@ -226,14 +215,14 @@ def emit_solver_interfaces(
 ) -> None:
     """What each controller routed to SOLVER feeds it: a forwarded command, a wrench, or a joint force."""
     for item in handler.controllers:
-        ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
-        if controller_solver(handler, ctrl) is not solver:
+        if item.runs_on is not solver:
             continue
+        ctrl = item.resolved
         spec = ctrl.params.constraint.constraint
         qty, along_id, _scalar_t = error_scalar(em, spec, world_qtys)
-        subspace = None if qty is None and along_id is None else constraint_view_subspace(spec)
+        subspace = None if qty is None and along_id is None else spec.view_subspace
         axis = str(spec.view.axis) if spec.view.axis is not None else None
-        command = controller_command_record(ctrl)
+        command = ctrl.command
         if solver.algorithm == "CommandForwarding" and ctrl.type == ControllerType.FeedForward:
             signal = declared_uri(f"cmd-{ctrl.name}", ctrl)
             add_quantity(em, signal, scalar_type(qty, subspace, axis) if qty else QuantityType.FreeVector)
@@ -271,7 +260,7 @@ def emit_solver_interfaces(
 
 def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion, world_qtys: dict) -> None:
     """A handler's solvers by mechanism: serial-chain dynamics or kinematics, mobile platform, or forwarding."""
-    solvers = [item.ref.solver if isinstance(item, SolverAlias) else item for item in handler.solvers]
+    solvers = [item.resolved for item in handler.solvers]
     for solver in solvers:
         solver_node = owned_uri(em, f"{solver.name}-{handler.name}", handler)
         em.graph.add((URIRef(handler.uri), CSTR_HDL_EXT["runs-solver"], solver_node))
@@ -289,21 +278,19 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
             em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
             em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
             for item in handler.controllers:
-                ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
-                if controller_solver(handler, ctrl) is not solver:
+                if item.runs_on is not solver:
                     continue
+                ctrl = item.resolved
                 spec = ctrl.params.constraint.constraint
-                command = controller_command_record(ctrl)
+                command = ctrl.command
                 if command.is_moment_command:
                     qty = resolve_constraint_quantity(em, spec, world_qtys)
                     wrench_node = emit_moment_command_wrench(em, ctrl, spec, qty, command, handler, motion)
                 elif command.is_force_command:
                     qty = resolve_constraint_quantity(em, spec, world_qtys)
                     context_qty = spec.view.quantity
-                    if qty is None and isinstance(context_qty, ContextQuantity):
-                        context_qty = context_qty.ref if isinstance(context_qty, ContextQuantityAlias) else context_qty
-                        if context_qty.props is not None:
-                            qty = context_qty
+                    if qty is None and isinstance(context_qty, ContextQuantity) and context_qty.resolved.props is not None:
+                        qty = context_qty.resolved
                     wrench_node = emit_force_command_wrench(em, ctrl, spec, qty, motion)
                 else:
                     continue

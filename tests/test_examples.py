@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 import rdflib
 from coord_dsl.rdf.fsm import get_fsm_graph
+from rdf_utils.constraints import check_shacl_constraints
 from scene_dsl.rdf.scenex import create_scenex_model_graph
 
 from motion_spec_dsl.gens import generate
 from motion_spec_dsl.langs import motion_spec_metamodel
-from motion_spec_dsl.rdf_parser.check import validate_dataset
+from motion_spec_dsl.vocab import APP
 
 MODELS = Path(__file__).parents[1] / "src" / "motion_spec_dsl" / "models"
 NEEDS_ROS = {"07_mobile_base_driving", "08_mobile_base_table_alignment"}
@@ -39,5 +40,5 @@ def test_an_example_generates_a_conforming_graph(robmot: Path, tmp_path: Path) -
             named = dataset.graph(rdflib.URIRef(source.as_uri()))
             named += graph
 
-    conforms, report = validate_dataset(dataset)
-    assert conforms, report
+    shapes = {str(o) for _, _, o, _ in dataset.quads((None, APP["constraints"], None, None))}
+    check_shacl_constraints(dataset, dict.fromkeys(shapes, "turtle"))

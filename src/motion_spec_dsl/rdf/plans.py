@@ -27,14 +27,12 @@ from motion_spec_dsl.classes.constraints import (
     LessThanConstraint,
     OutsideConstraint,
     ViewForm,
-    view_form,
 )
 from motion_spec_dsl.classes.context import (
     GEOMETRIC_DISTANCE_OPS,
     GEOMETRIC_PROJECTION_OPS,
     UNSIGNED_GEOMETRIC_DISTANCE_OPS,
     ContextQuantity,
-    ContextQuantityAlias,
     Measure,
     QuantityType,
     WorldQuantity,
@@ -43,14 +41,12 @@ from motion_spec_dsl.classes.context import (
     literal_xyz,
     pose_frame_names,
 )
-from motion_spec_dsl.classes.controller_semantics import alignment_is_pointwise
 from motion_spec_dsl.classes.views import (
     LINE_LINE_OPS,
     constraint_carrier,
     derived_view_constraint,
     distance_operand,
     existing_world_pose,
-    owning_motion,
 )
 from motion_spec_dsl.rdf.emission import (
     Emission,
@@ -58,7 +54,7 @@ from motion_spec_dsl.rdf.emission import (
     owned_uri,
 )
 from motion_spec_dsl.rdf.geometry import frame_origin
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     GEOM_COORD,
     GEOM_ENT,
     GEOM_OP,
@@ -160,7 +156,7 @@ def resolve_constraint_quantity(em: Emission, spec: ConstraintSpecification, wor
     """The world quantity a constraint acts on: a plan's carrier, the view's quantity, or None for a clock."""
     if spec.view.elapsed is not None:
         return None
-    form = view_form(spec)
+    form = spec.view_form
     if form == ViewForm.DistanceBetween:
         return distance_plan(em, spec, world_qtys).target
     if form in ANGLE_VIEW_FORMS:
@@ -193,15 +189,14 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
     """
     if spec in em.plans:
         return em.plans[spec]
-    form = view_form(spec)
+    form = spec.view_form
     binary = spec.view.binary
-    left = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
-    right = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
-    moving = left.direction if form == ViewForm.PlaneAngle else left
-    reference = right.direction if form != ViewForm.Alignment else right
-    reference = reference.ref if isinstance(reference, ContextQuantityAlias) else reference
+    left = binary.left.resolved
+    right = binary.right.resolved
+    moving = left.direction.resolved if form == ViewForm.PlaneAngle else left
+    reference = right.direction.resolved if form != ViewForm.Alignment else right
     expr = spec.expr
-    if alignment_is_pointwise(spec):
+    if spec.alignment_is_pointwise:
         if form == ViewForm.Alignment:
             nonzero = [v for v in literal_xyz(right.value.coords) if abs(v) > 1e-9]
             if len(nonzero) != 1 or abs(abs(nonzero[0]) - 1.0) > 1e-6:
@@ -228,10 +223,9 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
             bounds = []
         radians = []
         for ref, what in bounds:
-            named = ref.quantity.ref if isinstance(ref.quantity, ContextQuantityAlias) else ref.quantity
             measure = ref.bare
-            if measure is None and isinstance(named, ContextQuantity) and isinstance(named.value, Measure):
-                measure = named.value
+            if measure is None and isinstance(ref.quantity, ContextQuantity) and isinstance(ref.quantity.resolved.value, Measure):
+                measure = ref.quantity.resolved.value
             if measure is None:
                 radians.append(None)
                 continue
@@ -258,7 +252,7 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
             **get_location(spec),
         )
     plan = AlignmentPlan(
-        moving.ref if isinstance(moving, ContextQuantityAlias) else moving,
+        moving,
         reference,
         target,
         str(left.uri),
@@ -274,7 +268,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         return em.plans[spec]
     binary = spec.view.binary
     a_ref, b_ref = binary.left, binary.right
-    table = GEOMETRIC_DISTANCE_OPS if view_form(spec) == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
+    table = GEOMETRIC_DISTANCE_OPS if spec.view_form == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
     op_type = table[(geometric_operand_kind(a_ref), geometric_operand_kind(b_ref))]
     expr = spec.expr
     to_zero = (
@@ -286,23 +280,20 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         and expr.lower.bare.value == 0.0
         and expr.upper.bare.value == 0.0
     )
-    if view_form(spec) == ViewForm.DistanceFrom and op_type in UNSIGNED_GEOMETRIC_DISTANCE_OPS and to_zero:
+    if spec.view_form == ViewForm.DistanceFrom and op_type in UNSIGNED_GEOMETRIC_DISTANCE_OPS and to_zero:
         raise TextXSemanticError(
             f"'{spec.name}' drives an unsigned distance to zero, where its derivative is "
             "undefined -- state the coincidence as signed projections",
             **get_location(spec),
         )
-    motion = owning_motion(spec)
+    motion = spec.motion
     target = constraint_carrier(spec, world_qtys)
     stem = target.name
-    primitive = b_ref.ref if isinstance(b_ref, ContextQuantityAlias) else b_ref
-    primitive_direction = primitive.direction
-    if isinstance(primitive_direction, ContextQuantityAlias):
-        primitive_direction = primitive_direction.ref
+    primitive = b_ref.resolved
+    primitive_direction = primitive.direction.resolved
     if op_type in LINE_LINE_OPS:
-        line_a = a_ref.ref if isinstance(a_ref, ContextQuantityAlias) else a_ref
-        dir_a = line_a.direction
-        dir_a = dir_a.ref if isinstance(dir_a, ContextQuantityAlias) else dir_a
+        line_a = a_ref.resolved
+        dir_a = line_a.direction.resolved
         frame = geo_prop(dir_a.props, "as-seen-by")
         origin_a = existing_world_pose(world_qtys, str(line_a.of.uri), frame)
         origin_b = existing_world_pose(world_qtys, str(primitive.of.uri), frame)

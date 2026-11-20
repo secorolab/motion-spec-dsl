@@ -6,11 +6,6 @@ from __future__ import annotations
 import pytest
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
-from textx.exceptions import TextXError
-
-from motion_spec_dsl.langs import motion_spec_metamodel
-from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import AGN, EST, QUDT_SCHEMA
 from support import (
     BASE,
     CTRL,
@@ -23,6 +18,11 @@ from support import (
     TOPICS,
     TWIST,
 )
+from textx.exceptions import TextXError
+
+from motion_spec_dsl.langs import motion_spec_metamodel
+from motion_spec_dsl.rdf.dataset import build_dataset
+from motion_spec_dsl.vocab import AGN, EST, QUDT_SCHEMA
 
 PICK = MODELS / "01_pick_and_place" / "pick_and_place.robmot"
 ARC = MODELS / "06_arc_tracing_with_admittance" / "arc_tracing_with_admittance.robmot"

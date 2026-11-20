@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import pytest
 from rdflib.namespace import RDF
+from support import BASE, BASE_TEXT, CTRL, HOLD, POSE_TABLE_TOP, SPEC, TABLE_PLANE, TWIST
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     GEOM_OP,
     GEOM_OP_EXT,
     QUDT_QKIND,
@@ -18,7 +19,6 @@ from motion_spec_dsl.rdf_parser.vocab import (
     RBDYN_OP,
     RBDYN_OP_EXT,
 )
-from support import BASE, BASE_TEXT, CTRL, HOLD, POSE_TABLE_TOP, SPEC, TABLE_PLANE, TWIST
 
 PRIMITIVES = (
     ",\n        direction tool-up { as-seen-by: <gripper.g_base.g_pinch> } = (0, 0, -1)"

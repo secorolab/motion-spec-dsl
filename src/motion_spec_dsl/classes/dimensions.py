@@ -7,7 +7,6 @@ from __future__ import annotations
 from motion_spec_dsl.classes.context import (
     JOINT_SCALAR_TYPES,
     ContextQuantity,
-    ContextQuantityAlias,
     ContextRef,
     QOpNode,
     QuantityLeaf,
@@ -143,8 +142,7 @@ def resolve_leaf(leaf) -> QuantityType:
         return selected_subspace_type(subspace, axis, leaf, str(quantity.type))
     if not isinstance(quantity, ContextQuantity):
         raise DimensionError("expression leaf resolves to no quantity", leaf)
-    if isinstance(quantity, ContextQuantityAlias):
-        quantity = quantity.ref
+    quantity = quantity.resolved
     qty_type = quantity.type
     if isinstance(qty_type, ReferenceGeneratorType):
         raise DimensionError(

@@ -3,13 +3,8 @@
 
 from __future__ import annotations
 
-from motion_spec_dsl.langs import motion_spec_metamodel
-from motion_spec_dsl.rdf.model import CSTR, ROS
-from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import GEOM_REL, QUDT_SCHEMA, SENSORS
 from rdflib import Literal
 from rdflib.namespace import PROV, RDF, RDFS, SOSA
-
 from support import (
     ACTIONS,
     BASE,
@@ -25,6 +20,11 @@ from support import (
     TWIST,
     UNTIL,
 )
+
+from motion_spec_dsl.langs import motion_spec_metamodel
+from motion_spec_dsl.rdf.dataset import build_dataset
+from motion_spec_dsl.rdf.model import CSTR, ROS
+from motion_spec_dsl.vocab import GEOM_REL, QUDT_SCHEMA, SENSORS
 
 
 def test_the_answer_states_its_status_and_its_result_fields() -> None:

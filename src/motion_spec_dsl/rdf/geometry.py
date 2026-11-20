@@ -36,22 +36,20 @@ from rdflib.term import BNode, Literal, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
+from motion_spec_dsl.classes.constraints import SUBSPACE_ALIAS
 from motion_spec_dsl.classes.context import (
     NORM_SCALAR_TYPES,
     ContextQuantity,
-    ContextQuantityAlias,
     DistanceBetweenView,
     QuantityType,
     View,
     WorldQuantity,
-    WorldQuantityAlias,
     WorldQuantityType,
     geo_prop,
     pose_frame_names,
     quantity_axis_frame,
     scalar_type,
 )
-from motion_spec_dsl.classes.controller_semantics import SUBSPACE_ALIAS
 from motion_spec_dsl.classes.coordinates import const_value
 from motion_spec_dsl.classes.units import ANGLE_UNITS, DSL_UNITS
 from motion_spec_dsl.rdf.common import norm_id, scalar_id
@@ -63,7 +61,7 @@ from motion_spec_dsl.rdf.emission import (
     owned_uri,
 )
 from motion_spec_dsl.rdf.model import GEOM_DOMAIN_SPLIT, WORLD_SPECS
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     ALGO_EXT,
     GEOM_COORD,
     GEOM_ENT,
@@ -125,11 +123,9 @@ def emit_geom_relation(
 
 
 def frame_origin(em: Emission, frame: URIRef) -> URIRef:
-    """A frame's origin Point, the established `<frame>-origin` one when the scene states none."""
-    origin = em.graph.value(frame, URI_GEOM_PRED_ORIGIN)
-    if not isinstance(origin, URIRef):
-        origin = URIRef(f"{frame}-origin")
-        em.graph.add((frame, URI_GEOM_PRED_ORIGIN, origin))
+    """A frame's origin Point, the established `<frame>-origin` one."""
+    origin = URIRef(f"{frame}-origin")
+    em.graph.add((frame, URI_GEOM_PRED_ORIGIN, origin))
     em.graph.add((frame, RDF.type, URI_GEOM_TYPE_FRAME))
     em.graph.add((origin, RDF.type, URI_GEOM_TYPE_POINT))
     return origin
@@ -343,9 +339,7 @@ def record_pose_component(em: Emission, pose_node: URIRef, component: str, coord
     coordinate is this pose's, so it records it rather than leaving it to be guessed by name.
     """
     predicate = GEOM_COORD[f"of-{component}"]
-    relation = em.graph.value(coordinate, predicate)
-    if relation is None:
-        return
+    relation = em.component_relations[(coordinate, component)]
     record_coord_selection(
         em,
         URIRef(f"{pose_node}-{component}-selection"),
@@ -443,11 +437,11 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
         return owned_uri(em, f"distance-{view.binary.left.name}-{view.binary.right.name}", owner)
     if isinstance(view, View) and view.norm is not None:
         quantity = view.quantity
-        vector = quantity.ref if isinstance(quantity, WorldQuantityAlias) else quantity
+        vector = quantity.resolved if isinstance(quantity, WorldQuantity) else quantity
         if not isinstance(vector, WorldQuantity) or view.subspace is None or view.axis is not None:
             raise TextXSemanticError(f"norm of '{vector.name}' is no 3-vector view", **get_location(view))
-        raw = str(view.subspace)
-        mapped = raw if quantity.type == WorldQuantityType.Pose and raw == "position" else SUBSPACE_ALIAS.get(raw, raw)
+        selected = str(view.subspace)
+        mapped = selected if quantity.type == WorldQuantityType.Pose and selected == "position" else SUBSPACE_ALIAS.get(selected, selected)
         vector_uri = owned_uri(em, scalar_id(quantity, mapped, None), owner)
         if quantity.type == WorldQuantityType.Pose:
             register_pose_part_view(em, vector_uri, quantity, "position", owner)
@@ -456,18 +450,18 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
             register_world_component_view(em, vector_uri, quantity, mapped, None, owner)
             in_node = vector_uri
         across = view.norm.across.quantity if view.norm.across is not None else None
-        if isinstance(across, ContextQuantityAlias):
-            across = across.ref
+        if isinstance(across, ContextQuantity):
+            across = across.resolved
         if view.norm.across is not None:
             if not isinstance(across, ContextQuantity) or across.type != QuantityType.Direction:
                 raise TextXSemanticError(
-                    f"norm of '{vector.name}.{raw}' is taken across no direction", **get_location(view)
+                    f"norm of '{vector.name}.{selected}' is taken across no direction", **get_location(view)
                 )
             vector_frame = quantity_axis_frame(vector)
             direction_frame = geo_prop(across.props, "as-seen-by")
             if vector_frame != direction_frame:
                 raise TextXSemanticError(
-                    f"norm of '{vector.name}.{raw}' across '{across.name}' -- the direction is "
+                    f"norm of '{vector.name}.{selected}' across '{across.name}' -- the direction is "
                     f"seen by '{direction_frame}', the vector by '{vector_frame}'",
                     **get_location(view),
                 )

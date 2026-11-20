@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 from rdflib.namespace import RDF
+from support import BASE, BASE_TEXT, PERTURBATION, PUSH, SOLVERS_END, SPEC
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf_parser.vocab import RBDYN_OP, SIM, SLV
-from support import BASE, BASE_TEXT, PERTURBATION, PUSH, SOLVERS_END, SPEC
+from motion_spec_dsl.vocab import RBDYN_OP, SIM, SLV
 
 
 def test_a_perturbation_pushes_its_body_with_the_wrench_it_names() -> None:

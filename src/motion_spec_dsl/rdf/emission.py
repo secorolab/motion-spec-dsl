@@ -19,13 +19,13 @@ from rdflib.namespace import RDF, XSD, Namespace
 from rdflib.term import Literal, URIRef
 from textx.scoping import get_included_models
 
-from motion_spec_dsl.classes.constraint_handler import ConstraintHandler, ControllerAlias
+from motion_spec_dsl.classes.constraint_handler import ConstraintHandler
 from motion_spec_dsl.classes.constraints import ConstraintSpecification
-from motion_spec_dsl.classes.context import ContextQuantityAlias, QuantityType
+from motion_spec_dsl.classes.context import ContextQuantity, QuantityType
 from motion_spec_dsl.classes.motion_spec import Model, ToleranceDefaults
 from motion_spec_dsl.classes.units import QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.rdf.model import GRAPH_BINDINGS, QKIND_PREFIXES, SCALAR_UNIT
-from motion_spec_dsl.rdf_parser.vocab import GEOM_COORD, MAP, QUDT_QKIND, QUDT_SCHEMA
+from motion_spec_dsl.vocab import GEOM_COORD, MAP, QUDT_QKIND, QUDT_SCHEMA
 
 
 class Emission:
@@ -59,16 +59,17 @@ class Emission:
         self.controller_by_spec: dict[ConstraintSpecification, Any] = {}
         self.profiled_controller_by_spec: dict[ConstraintSpecification, Any] = {}
         self.reference_plans: dict[Any, Any] = {}
+        self.constraint_quantities: dict[ConstraintSpecification, URIRef] = {}
         self.driven_quantities: set[Any] = set()
         for handler in self.handlers:
             for item in handler.controllers:
-                controller = item.ref.controller if isinstance(item, ControllerAlias) else item
+                controller = item.resolved
                 spec = controller.params.constraint.constraint
                 self.controller_by_spec.setdefault(spec, controller)
                 if controller.params.profile is not None:
                     self.profiled_controller_by_spec.setdefault(spec, controller)
                 driven = spec.view.quantity
-                self.driven_quantities.add(driven.ref if isinstance(driven, ContextQuantityAlias) else driven)
+                self.driven_quantities.add(driven.resolved if isinstance(driven, ContextQuantity) else driven)
         self.expression_plans: dict[URIRef, Any] = {}
         self.emitted_bands: set[URIRef] = set()
         self.emitted_distance_ops: set[str] = set()

@@ -14,40 +14,30 @@ from textx import get_location
 from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
+    ANGULAR_SUBSPACES,
     ConstraintHandler,
-    ControllerAlias,
     ControllerType,
     SerialChainSolver,
     UntilMonitorRef,
     WhenMonitorRef,
 )
 from motion_spec_dsl.classes.constraints import (
-    ConstraintAlias,
     ConstraintGroup,
     ConstraintSpecification,
     EqualityConstraint,
     GoalStatusConstraint,
     ViewForm,
     flatten_constraint_items,
-    view_form,
 )
 from motion_spec_dsl.classes.context import (
     ContextQuantity,
-    ContextQuantityAlias,
     QOpNode,
     QuantityType,
     ReferenceValue,
     WorldQuantity,
-    WorldQuantityAlias,
     WorldQuantityType,
     geo_prop,
     op_tree,
-)
-from motion_spec_dsl.classes.controller_semantics import (
-    ANGULAR_SUBSPACES,
-    constraint_view_subspace,
-    controller_command_record,
-    controller_solver,
 )
 from motion_spec_dsl.classes.motion_spec import (
     ConstraintSection,
@@ -79,7 +69,7 @@ from motion_spec_dsl.rdf.geometry import (
 from motion_spec_dsl.rdf.model import ROS
 from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
 from motion_spec_dsl.rdf.quantities import emit_context_members
-from motion_spec_dsl.rdf_parser.vocab import (
+from motion_spec_dsl.vocab import (
     ALGO_EXT,
     APP,
     CSTR_EXT,
@@ -142,9 +132,7 @@ def error_scalar(em: Emission, spec: ConstraintSpecification, world_qtys: dict) 
     """
     operand = spec.view.moving or spec.view.progress
     if operand is not None:
-        path = operand.path.quantity
-        path = path.ref if isinstance(path, ContextQuantityAlias) else path
-        return None, f"{path.name}-along-speed", constraint_kind(spec)
+        return None, f"{operand.path.quantity.resolved.name}-along-speed", constraint_kind(spec)
     return resolve_constraint_quantity(em, spec, world_qtys), None, constraint_kind(spec)
 
 
@@ -236,9 +224,7 @@ def emit_constraint_handler(
             **get_location(handler),
         )
     items = [item for section in motion.sections for item in section.constraints]
-    assembled = {
-        item.constraint if isinstance(item, ConstraintAlias) else item for item in flatten_constraint_items(items)
-    }
+    assembled = {item.constraint for item in flatten_constraint_items(items)}
     assembled |= {item for item in items if isinstance(item, ConstraintGroup)}
     driven = set()
     em.graph.add((handler_node, RDF.type, CSTR_HDL.ConstraintHandler))
@@ -253,7 +239,7 @@ def emit_constraint_handler(
     error_ids: dict[str, str] = {}
     claimed: set[str] = set()
     for controller_order, item in enumerate(handler.controllers):
-        ctrl = item.ref.controller if isinstance(item, ControllerAlias) else item
+        ctrl = item.resolved
         spec = ctrl.params.constraint.constraint
         if spec.disabled:
             continue
@@ -267,8 +253,8 @@ def emit_constraint_handler(
         claimed.add(spec.uri)
         qty, along_id, _scalar_t = error_scalar(em, spec, world_qtys)
         quantityless = qty is None and along_id is None
-        subspace = None if quantityless else constraint_view_subspace(spec)
-        command = controller_command_record(ctrl)
+        subspace = None if quantityless else spec.view_subspace
+        command = ctrl.command
         if command.view_subspace in LINEAR_SUBSPACES and ctrl.command_type == QuantityType.Torque:
             raise TextXSemanticError(
                 f"controller '{ctrl.name}' commands a moment on the linear subspace of "
@@ -276,12 +262,10 @@ def emit_constraint_handler(
                 **location,
             )
         view_quantity = spec.view.quantity
-        if isinstance(view_quantity, ContextQuantityAlias):
-            view_quantity = view_quantity.ref
         if spec.view.expr is not None:
             tree = op_tree(spec.view.expr)
-        elif isinstance(view_quantity, ContextQuantity) and isinstance(view_quantity.value, ReferenceValue):
-            tree = op_tree(view_quantity.value.expr)
+        elif isinstance(view_quantity, ContextQuantity) and isinstance(view_quantity.resolved.value, ReferenceValue):
+            tree = op_tree(view_quantity.resolved.value.expr)
         else:
             tree = None
         if tree is not None:
@@ -363,12 +347,10 @@ def emit_constraint_handler(
         if derivative is not None and isinstance(derivative.quantity, WorldQuantity):
             if derivative.axis is not None:
                 derivative_node = emit_profile_view_node(em, derivative, handler)
-            elif isinstance(derivative.quantity, WorldQuantityAlias):
-                derivative_node = URIRef(derivative.quantity.ref.uri)
             else:
-                derivative_node = URIRef(derivative.quantity.uri)
+                derivative_node = URIRef(derivative.quantity.resolved.uri)
             em.graph.add((ctrl_node, CSTR_HDL["measured-velocity"], derivative_node))
-        solver = controller_solver(handler, ctrl)
+        solver = item.runs_on
         algorithm = solver.algorithm if isinstance(solver, SerialChainSolver) else None
         if algorithm == "IVK" and (
             ctrl.type == ControllerType.Impedance
@@ -406,8 +388,7 @@ def emit_constraint_handler(
             em.graph.add((ctrl_node, CSTR_HDL_EXT.solver, owned_uri(em, f"{solver.name}-{handler.name}", handler)))
         if params.output_saturation is not None:
             output = declared_uri(f"output-{ctrl.name}", ctrl)
-            output_solver = controller_solver(ctrl.parent, ctrl)
-            velocity = isinstance(output_solver, SerialChainSolver) and output_solver.algorithm == "IVK"
+            velocity = isinstance(ctrl.runs_on, SerialChainSolver) and ctrl.runs_on.algorithm == "IVK"
             if ctrl.type == ControllerType.FeedForward or command.command_type in (
                 QuantityType.Force,
                 QuantityType.Torque,
@@ -447,7 +428,7 @@ def emit_constraint_handler(
             and spec.view.axis is None
             and command.controlled_axes
             and (isinstance(spec.expr, EqualityConstraint) or spec.view.on is not None)
-            and view_form(spec) != ViewForm.DistanceBetween
+            and spec.view_form != ViewForm.DistanceBetween
         ):
             em.graph.add((handler_node, CSTR_HDL.controllers, ctrl_node))
             continue
@@ -476,7 +457,7 @@ def emit_constraint_handler(
         else:
             items = [target.constraint]
             guard = None
-        specs = [item.constraint if isinstance(item, ConstraintAlias) else item for item in items]
+        specs = [item.constraint for item in items]
         specs = [spec for spec in specs if not spec.disabled]
         guards = [guard] if guard is not None else [URIRef(spec.uri) for spec in specs]
         claimed.update(spec.uri for spec in specs)
@@ -568,16 +549,13 @@ def emit_constraint_handler(
     individual = [
         monitor for monitor in handler.monitors if not isinstance(monitor.constraint, (UntilMonitorRef, WhenMonitorRef))
     ]
-    until_items = [
-        item.constraint if isinstance(item, ConstraintAlias) else item
-        for item in flatten_constraint_items(motion.until.constraints)
-    ]
+    until_items = [item.constraint for item in flatten_constraint_items(motion.until.constraints)]
     if until_items and not any(isinstance(monitor.constraint, UntilMonitorRef) for monitor in handler.monitors):
         monitored = set()
         for monitor in individual:
             target = monitor.constraint.constraint
             if isinstance(target, ConstraintGroup):
-                monitored |= {item.constraint if isinstance(item, ConstraintAlias) else item for item in target.constraints}
+                monitored |= {item.constraint for item in target.constraints}
             else:
                 monitored.add(target)
         missing = [item.name for item in until_items if item not in monitored]
@@ -589,14 +567,14 @@ def emit_constraint_handler(
     if not any(isinstance(monitor.constraint, WhenMonitorRef) for monitor in handler.monitors):
         monitored = {monitor.constraint.constraint for monitor in individual}
         for item in flatten_constraint_items(motion.when.constraints):
-            constraint = item.constraint if isinstance(item, ConstraintAlias) else item
+            constraint = item.constraint
             if constraint not in monitored:
                 raise TextXSemanticError(
                     f"handler '{handler.name}' leaves when constraint '{constraint.name}' unmonitored",
                     **get_location(constraint),
                 )
     for item in flatten_constraint_items(motion.while_.constraints):
-        spec = item.constraint if isinstance(item, ConstraintAlias) else item
+        spec = item.constraint
         if spec.disabled or spec.uri in claimed:
             continue
         error_node = constraint_error_node(em, spec, motion, world_qtys, seen_error_ids, error_ids)
@@ -608,9 +586,7 @@ def emit_constraint_handler(
             (perturbation.duration, QuantityType.Duration, "window"),
         ]
         for ref, expected, role in slots:
-            quantity = ref.quantity if ref is not None else None
-            if isinstance(quantity, ContextQuantityAlias):
-                quantity = quantity.ref
+            quantity = ref.quantity.resolved if ref is not None and ref.quantity is not None else None
             if isinstance(quantity, ContextQuantity) and quantity.type != expected:
                 raise TextXSemanticError(
                     f"perturbation '{perturbation.name}' names '{quantity.name}' "
@@ -625,8 +601,7 @@ def emit_constraint_handler(
         em.graph.add((node, SLV["attached-to"], body_node))
         if handler.runs_in is not None:
             em.graph.add((node, CSTR_HDL_EXT["runs-in-state"], URIRef(handler.runs_in.uri)))
-        direction = (perturbation.force_direction or perturbation.moment_direction).quantity
-        direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
+        direction = (perturbation.force_direction or perturbation.moment_direction).quantity.resolved
         as_seen_by = owned_uri(em, geo_prop(direction.props, "as-seen-by") or geo_prop(direction.props, "wrt"), direction)
         point_node = declared_uri(f"point-{perturbation.name}", perturbation)
         position_node = declared_uri(f"position-{perturbation.name}", perturbation)
@@ -642,26 +617,12 @@ def emit_constraint_handler(
             )
         wrench_nodes = []
         for kind, magnitude, part_direction, op_type, magnitude_predicate in parts:
-            magnitude_qty = magnitude.quantity
-            direction_qty = part_direction.quantity
             wrench_node = declared_uri(f"wrench-{kind}-{perturbation.name}", perturbation)
             emit_wrench_coordinate(em, wrench_node, point_node, as_seen_by)
             op_node = declared_uri(f"compute-wrench-{kind}-{perturbation.name}", perturbation)
             em.graph.add((op_node, RDF.type, op_type))
-            em.graph.add(
-                (
-                    op_node,
-                    magnitude_predicate,
-                    URIRef((magnitude_qty.ref if isinstance(magnitude_qty, ContextQuantityAlias) else magnitude_qty).uri),
-                )
-            )
-            em.graph.add(
-                (
-                    op_node,
-                    RBDYN_OP.direction,
-                    URIRef((direction_qty.ref if isinstance(direction_qty, ContextQuantityAlias) else direction_qty).uri),
-                )
-            )
+            em.graph.add((op_node, magnitude_predicate, URIRef(magnitude.quantity.resolved.uri)))
+            em.graph.add((op_node, RBDYN_OP.direction, URIRef(part_direction.quantity.resolved.uri)))
             if kind == "force":
                 em.graph.add((op_node, RBDYN_OP.position, position_node))
             em.graph.add((op_node, RBDYN_OP.wrench, wrench_node))
@@ -680,7 +641,7 @@ def emit_constraint_handler(
             em.graph.add(
                 (node, TIME.hasDuration, duration_node(em, perturbation.duration, perturbation, f"duration-{perturbation.name}"))
             )
-        members = [item.constraint if isinstance(item, ConstraintAlias) else item for item in perturbation.gate]
+        members = [item.constraint for item in perturbation.gate]
         members = [member for member in members if not member.disabled]
         for spec in members:
             error_node = constraint_error_node(em, spec, motion, world_qtys, seen_error_ids, error_ids)
