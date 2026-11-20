@@ -26,7 +26,7 @@ from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib import URIRef
 from rdflib.namespace import SDO, SSN, XSD
 
-from motion_spec_dsl.classes.context import ContextDeclarationType, QuantityType, WorldQuantityType
+from motion_spec_dsl.classes.context import QuantityType, WorldQuantityType
 from motion_spec_dsl.vocab import (
     AGN,
     ALGO_EXT,
@@ -200,12 +200,6 @@ CONSTRAINT_TYPE_OVERRIDE: dict[Any, tuple[Any, str]] = {
 
 # quantity kinds are individuals, not classes
 QKIND_PREFIXES = (str(QUDT_QKIND), str(QKIND_EXT))
-
-CONTEXT_COMPOSITE_WORLD_TYPE: dict[ContextDeclarationType, WorldQuantityType] = {
-    QuantityType.Pose: WorldQuantityType.Pose,
-    QuantityType.VelocityTwist: WorldQuantityType.VelocityTwist,
-    QuantityType.Wrench: WorldQuantityType.Wrench,
-}
 
 GRAPH_BINDINGS: tuple[tuple[str, Any], ...] = (
     ("algo-ext", ALGO_EXT),

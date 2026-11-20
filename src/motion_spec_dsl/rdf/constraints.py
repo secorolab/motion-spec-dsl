@@ -89,11 +89,19 @@ SECTION_EXPRESSION_SUFFIX = {
     CSTR_EXT.ConstraintDisjunction: "disjunction",
     CSTR_EXT.ConstraintConjunction: "conjunction",
 }
+UNILATERAL_TYPES = {
+    GreaterThanConstraint: CSTR.GreaterThanConstraint,
+    LessThanConstraint: CSTR.LessThanConstraint,
+}
+BAND_TYPES = {
+    BilateralConstraint: CSTR.BilateralConstraint,
+    OutsideConstraint: CSTR_EXT.OutsideConstraint,
+}
 
 
-def constraint_type_iri(scalar_t: Any) -> URIRef:
+def constraint_type_iri(scalar_kind: Any) -> URIRef:
     """The domain constraint class for a scalar kind."""
-    name = CSTR_TYPE_NAME.get(scalar_t, scalar_t)
+    name = CSTR_TYPE_NAME.get(scalar_kind, scalar_kind)
     if name in CONSTRAINT_TYPE_OVERRIDE:
         namespace, local = CONSTRAINT_TYPE_OVERRIDE[name]
         return namespace[local]
@@ -101,7 +109,7 @@ def constraint_type_iri(scalar_t: Any) -> URIRef:
 
 
 def emit_constraint_tolerance(
-    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: Any, scalar_t: Any
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: Any, scalar_kind: Any
 ) -> None:
     """A constraint's `within` band, else for an equality the model-wide default of its unit family.
 
@@ -112,9 +120,9 @@ def emit_constraint_tolerance(
     owner, suffix = motion, f"{spec.name}-tolerance"
     is_equality = isinstance(spec.expr, EqualityConstraint) or spec.view.on is not None or spec.view.moving is not None
     if band is None and is_equality:
-        default_kind = TOLERANCE_DEFAULT_KIND.get(scalar_t, scalar_t)
+        default_kind = TOLERANCE_DEFAULT_KIND.get(scalar_kind, scalar_kind)
         band = em.tolerance_defaults.get(default_kind)
-        owner, suffix = em.default_ns_owner, f"default-tolerance-{scalar_t}"
+        owner, suffix = em.default_ns_owner, f"default-tolerance-{scalar_kind}"
         if band is None:
             raise TextXSemanticError(
                 f"equality constraint '{spec.name}' states no band -- an equality is only ever met "
@@ -131,15 +139,346 @@ def emit_constraint_tolerance(
         if band_node not in em.emitted_bands:
             em.emitted_bands.add(band_node)
             emit_scalar_quantity(
-                em, band_node, band.bare.value, QUDT_KIND_BY_QUANTITY_TYPE[scalar_t], DSL_UNITS[band.bare.unit].iri
+                em, band_node, band.bare.value, QUDT_KIND_BY_QUANTITY_TYPE[scalar_kind], DSL_UNITS[band.bare.unit].iri
             )
-            if scalar_t == QuantityType.Distance:
+            if scalar_kind == QuantityType.Distance:
                 em.graph.add((band_node, RDF.type, GEOM_COORD.LinearDistanceCoordinate))
     em.graph.add((node, CSTR_EXT.tolerance, band_node))
 
 
+def emit_elapsed_constraint(
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: GuardedMotion, world_quantities: dict
+) -> None:
+    """A timing constraint on the time since the motion's entry, or since a quantity was observed."""
+    view = spec.view
+    em.graph.add((node, RDF.type, CSTR.Constraint))
+    em.graph.add((node, RDF.type, CSTR_EXT.TimeConstraint))
+    quantity_node = owned_uri(em, f"{spec.name}-elapsed", motion)
+    em.graph.add((quantity_node, RDF.type, QUDT_SCHEMA.Quantity))
+    emit_quantity_kind(em, quantity_node, NS_MM_QUDT_QTY["Time"])
+    em.graph.add((quantity_node, QUDT_SCHEMA.unit, DSL_UNITS["s"].iri))
+    em.graph.add((node, CSTR.quantity, quantity_node))
+    em.constraint_quantities.setdefault(spec, quantity_node)
+    if str(motion.uri) not in em.motion_time_endpoints:
+        entry_node = owned_uri(em, "motion-entry", motion)
+        current_node = owned_uri(em, "current-time", motion)
+        em.graph.add((entry_node, RDF.type, TIME.Instant))
+        em.graph.add((current_node, RDF.type, TIME.Instant))
+        em.motion_time_endpoints[str(motion.uri)] = (entry_node, current_node)
+    entry_node, current_node = em.motion_time_endpoints[str(motion.uri)]
+    observed = view.elapsed.observed
+    begin_node = entry_node
+    if observed is not None:
+        if str(observed.uri) not in em.observation_instants:
+            instant = owned_uri(em, f"{observed.name}-observed", observed)
+            em.graph.add((instant, RDF.type, TIME.Instant))
+            em.graph.add((URIRef(observed.uri), SOSA.phenomenonTime, instant))
+            em.observation_instants[str(observed.uri)] = instant
+        begin_node = em.observation_instants[str(observed.uri)]
+    interval_node = owned_uri(em, f"{spec.name}-interval", motion)
+    em.graph.add((interval_node, RDF.type, TIME.ProperInterval))
+    em.graph.add((interval_node, TIME.hasBeginning, begin_node))
+    em.graph.add((interval_node, TIME.hasEnd, current_node))
+    em.graph.add((node, TIME.hasTime, interval_node))
+    expr = spec.expr
+    if isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
+        em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
+        em.graph.add((node, RDF.type, UNILATERAL_TYPES[type(expr)]))
+        threshold = duration_node(em, expr.threshold, motion, f"{spec.name}-threshold")
+        em.graph.add((node, CSTR.threshold, threshold))
+    else:
+        em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
+        stated = duration_node(em, expr.reference, motion, f"{spec.name}-reference")
+        em.reference_plans[spec] = ReferencePlan(stated, None, None, None, stated)
+        em.graph.add((node, CSTR["reference-value"], stated))
+        band = spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration)
+        if band is None:
+            raise TextXSemanticError(
+                f"equality constraint '{spec.name}' states no band -- an equality is only ever met "
+                "within one; write '... within <band>' or declare a default for "
+                f"'{QuantityType.Duration}' in a 'tolerances' block",
+                **get_location(spec),
+            )
+        em.graph.add((node, CSTR_EXT.tolerance, duration_node(em, band, motion, f"{spec.name}-tolerance")))
+
+
+def emit_along_path_constraint(
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: GuardedMotion, world_quantities: dict
+) -> None:
+    """A speed along a followed path: driven through a profile, or guarded from below as progress."""
+    view = spec.view
+    operand = view.moving or view.progress
+    path = operand.path.quantity.resolved
+    parameter_node, speed_node = em.followed_paths[path]
+    em.graph.add((node, RDF.type, CSTR.Constraint))
+    em.graph.add((node, RDF.type, constraint_type_iri(QuantityType.LinearVelocity)))
+    em.graph.add((node, CSTR.quantity, speed_node))
+    em.constraint_quantities.setdefault(spec, speed_node)
+    em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
+    if view.moving is None:
+        speed = spec.expr.threshold.quantity
+        if not isinstance(speed, ContextQuantity) or speed.resolved.type != QuantityType.LinearVelocity:
+            raise TextXSemanticError(
+                f"'{spec.name}' states a minimum speed along a path that is no linear velocity",
+                **get_location(spec),
+            )
+        em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
+        em.graph.add((node, RDF.type, CSTR.GreaterThanConstraint))
+        threshold = emit_context_ref_node(em, spec.expr.threshold, motion, f"{spec.name}-threshold")
+        em.graph.add((node, CSTR.threshold, threshold))
+        return
+    em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
+    controller = em.controller_by_spec.get(spec)
+    if controller is None:
+        raise TextXSemanticError(
+            f"'{spec.name}' moves along a path no controller drives -- its profile runs "
+            "in a controller of a constraint handler",
+            **get_location(spec),
+        )
+    ref_node, profile_node = emit_velocity_profile_reference(
+        em, controller, spec, None, QuantityType.LinearVelocity, operand.profile.quantity
+    )
+    em.graph.add((profile_node, GEOM_OP_EXT.path, path_geometry_node(path)))
+    em.graph.add((profile_node, GEOM_OP_EXT["path-parameter"], parameter_node))
+    em.reference_plans[spec] = ReferencePlan(None, None, ref_node, None, ref_node)
+    em.graph.add((node, CSTR["reference-value"], ref_node))
+    emit_constraint_tolerance(em, node, spec, motion, QuantityType.LinearVelocity)
+
+
+def check_constraint_view(spec: ConstraintSpecification) -> None:
+    """Reject an ordering of a multi-dimensional view, and an enabled world-quantity view selecting no subspace."""
+    view = spec.view
+    world_quantity = spec.world_quantity
+    if (
+        isinstance(spec.expr, (GreaterThanConstraint, LessThanConstraint, BilateralConstraint, OutsideConstraint))
+        and spec.view_form != ViewForm.DistanceBetween
+        and view.on is None
+        and view.norm is None
+        and view.axis is None
+        and (
+            view.subspace is not None
+            or (
+                view.quantity is not None
+                and view.quantity.type
+                in {WorldQuantityType.Pose, WorldQuantityType.VelocityTwist, WorldQuantityType.Wrench}
+            )
+        )
+    ):
+        raise TextXSemanticError(
+            f"constraint '{spec.name}' orders a multi-dimensional view -- select one axis "
+            "or author `distance between` two poses",
+            **get_location(spec),
+        )
+    if (
+        not spec.disabled
+        and view.binary is None
+        and world_quantity is not None
+        and spec.view_subspace is None
+    ):
+        raise TextXSemanticError(f"constraint '{spec.name}' selects no subspace", **get_location(spec))
+
+
+def context_constraint_node(
+    em: Emission,
+    spec: ConstraintSpecification,
+    motion: GuardedMotion,
+    world_quantities: dict,
+    context_quantity: Any,
+    axis: str | None,
+) -> URIRef:
+    """The node a constraint on a context quantity or an expression reads.
+
+    That is the quantity or a subspace view of it, an expression's single leaf, or the result of
+    its operator tree, with the tree's gradient when a controller drives the constraint.
+    """
+    view = spec.view
+    if context_quantity is not None:
+        if view.subspace is not None and context_subspace_kind(context_quantity, str(view.subspace), axis) is not None:
+            return emit_context_ref_view_node(em, context_quantity, str(view.subspace), axis)
+        return URIRef(context_quantity.uri)
+    tree = op_tree(view.expr)
+    if not isinstance(tree, QOpNode):
+        return emit_expr_leaf(em, tree, motion, "expr")
+    expr_kind = infer(tree)
+    # the downstream id is the last segment only
+    quantity_node = URIRef(f"{spec.uri}/expr-{motion.name}-{spec.name}")
+    emit_op_tree(em, tree, motion, quantity_node, quantity_node)
+    em.graph.add((quantity_node, RDF.type, QUDT_SCHEMA.Quantity))
+    emit_quantity_kind(em, quantity_node, QUDT_KIND_BY_QUANTITY_TYPE[expr_kind])
+    em.graph.add((quantity_node, QUDT_SCHEMA.unit, SCALAR_UNIT.get(expr_kind, QUDT_UNIT.UNITLESS)))
+    if spec in em.controller_by_spec:
+        emit_expression_gradient(em, tree, quantity_node, motion, world_quantities)
+    return quantity_node
+
+
+def world_constraint_node(
+    em: Emission, spec: ConstraintSpecification, motion: GuardedMotion, quantity: Any, axis: str | None
+) -> URIRef:
+    """The node a constraint on a world quantity reads: a pose-part view, the quantity itself, or its scalar."""
+    subspace = spec.view_subspace
+    is_pose = quantity.type == WorldQuantityType.Pose
+    if is_pose and axis is None and (
+        subspace == "orientation"
+        or subspace == "rotation"
+        or (subspace in {"position", "distance"} and spec.view_form != ViewForm.DistanceBetween)
+    ):
+        return view_node(em, spec.view, motion)
+    if axis is None and ((subspace == "pose" and is_pose) or quantity.type in JOINT_TYPES):
+        return URIRef(quantity.uri)
+    if spec.view_form in ANGLE_VIEW_FORMS:
+        return owned_uri(em, alignment_id(quantity, spec), motion)
+    return owned_uri(em, constraint_scalar_id(quantity, spec), motion)
+
+
+def emit_quantity_constraint(
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: GuardedMotion, world_quantities: dict
+) -> None:
+    """A constraint on a quantity, a view of one or an expression: its scalar, its relation and band."""
+    view = spec.view
+    check_constraint_view(spec)
+    quantity = resolve_constraint_quantity(em, spec, world_quantities)
+    axis = str(view.axis) if view.axis is not None else None
+    if quantity is None:
+        context_quantity = view.quantity.resolved if isinstance(view.quantity, ContextQuantity) else None
+        if context_quantity is None and view.expr is None:
+            raise ValueError(f"constraint '{spec.name}' resolves to no world quantity")
+        subspace = spec.view_subspace if context_quantity is not None and view.subspace else None
+        quantity_node = context_constraint_node(em, spec, motion, world_quantities, context_quantity, axis)
+    else:
+        subspace = spec.view_subspace
+        quantity_node = world_constraint_node(em, spec, motion, quantity, axis)
+    scalar_kind = constraint_kind(spec)
+    em.graph.add((node, RDF.type, CSTR.Constraint))
+    em.graph.add((node, RDF.type, constraint_type_iri(scalar_kind)))
+    em.graph.add((node, CSTR.quantity, quantity_node))
+    em.constraint_quantities.setdefault(spec, quantity_node)
+    if view.on is not None:
+        path = view.on.path.quantity.resolved
+        em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
+        path_reference = emit_context_ref_view_node(em, path, subspace, axis)
+        em.reference_plans[spec] = ReferencePlan(
+            None, path_reference, None, None, path_reference
+        )
+        em.graph.add((node, CSTR["reference-value"], path_reference))
+        em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
+        emit_constraint_tolerance(em, node, spec, motion, scalar_kind)
+        return
+    emit_relation = RELATION_EMITTERS.get(type(spec.expr))
+    if emit_relation is not None:
+        emit_relation(em, node, spec, motion, scalar_kind, subspace, axis)
+    emit_constraint_tolerance(em, node, spec, motion, scalar_kind)
+
+
+def emit_equality_relation(
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: GuardedMotion, scalar_kind: Any, subspace, axis
+) -> None:
+    """An equality's reference: the stated one, or the profile or admittance output shaping it."""
+    expr = spec.expr
+    em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
+    stated = emit_context_ref_node(em, expr.reference, motion, f"{spec.name}-ref", scalar_kind)
+    reference_quantity = expr.reference.quantity
+    if isinstance(reference_quantity, ContextQuantity):
+        reference_quantity = reference_quantity.resolved
+    if (
+        isinstance(reference_quantity, ContextQuantity)
+        and axis is None
+        and reference_quantity.type in {QuantityType.Pose, ReferenceGeneratorType.Path}
+        and subspace in {"position", "orientation"}
+    ):
+        # naming the pooled relation would state measured == reference
+        stated = emit_context_ref_view_node(em, reference_quantity, subspace, None)
+    profile_node = admittance_node = None
+    profiled = em.profiled_controller_by_spec.get(spec)
+    if profiled is not None:
+        profile_node, _profile_op = emit_velocity_profile_reference(
+            em, profiled, spec, stated, scalar_kind, None
+        )
+    if isinstance(reference_quantity, ContextQuantity) and reference_quantity.type == ReferenceGeneratorType.Admittance:
+        controller = em.controller_by_spec.get(spec)
+        if controller is None:
+            raise TextXSemanticError(
+                f"'{spec.name}' yields to admittance '{reference_quantity.name}' no controller "
+                "drives -- the filter runs in a controller of a constraint handler",
+                **get_location(spec),
+            )
+        admittance = reference_quantity.value
+        admittance_node = declared_uri(f"{spec.name}-{controller.name}-admit-ref", controller)
+        add_quantity(em, admittance_node, scalar_kind)
+        op_node = declared_uri(f"admit-{spec.name}-{controller.name}", controller)
+        em.graph.add((op_node, RDF.type, ALGO_EXT.Admittance))
+        em.graph.add((op_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
+        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, admittance.force, reference_quantity)))
+        deadband_unit = DSL_UNITS[admittance.deadband_unit or "N"].iri
+        parameters = [
+            (ALGO_EXT.mass, "mass", admittance.mass, URI_QUDT_QK_MASS, QUDT_UNIT["KiloGM"]),
+            (ALGO_EXT.damping, "damping", admittance.damping, None, QUDT_UNIT["N-SEC-PER-M"]),
+            (ALGO_EXT.stiffness, "stiffness", admittance.stiffness, None, QUDT_UNIT["N-PER-M"]),
+            (
+                ALGO_EXT["maximum-velocity"],
+                "max-velocity",
+                admittance.max_velocity,
+                QUDT_QKIND.LinearVelocity,
+                DSL_UNITS[admittance.max_velocity_unit or "m/s"].iri,
+            ),
+            (
+                ALGO_EXT["maximum-absolute-value"],
+                "max-excursion",
+                admittance.max_excursion,
+                URI_QUDT_QK_LENGTH,
+                DSL_UNITS[admittance.max_excursion_unit or "m"].iri,
+            ),
+            (CSTR["lower-threshold"], "lower-threshold", -float(admittance.deadband), QUDT_QKIND.Force, deadband_unit),
+            (CSTR["upper-threshold"], "upper-threshold", float(admittance.deadband), QUDT_QKIND.Force, deadband_unit),
+            (
+                ALGO_EXT["release-threshold"],
+                "release-threshold",
+                admittance.release_threshold,
+                QUDT_QKIND.Force,
+                DSL_UNITS[admittance.release_threshold_unit or admittance.deadband_unit or "N"].iri,
+            ),
+        ]
+        for term, suffix, number, qkind, unit in parameters:
+            em.graph.add((op_node, term, emit_scalar_quantity(em, URIRef(f"{op_node}-{suffix}"), number, qkind, unit)))
+        em.graph.add((op_node, ALGO_EXT.out, admittance_node))
+    reference = admittance_node or profile_node or stated
+    em.reference_plans[spec] = ReferencePlan(stated, None, profile_node, admittance_node, reference)
+    em.graph.add((node, CSTR["reference-value"], reference))
+
+
+def emit_unilateral_relation(
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: GuardedMotion, scalar_kind: Any, subspace, axis
+) -> None:
+    """A greater-than or less-than constraint's threshold."""
+    expr = spec.expr
+    em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
+    em.graph.add((node, RDF.type, UNILATERAL_TYPES[type(expr)]))
+    threshold = emit_context_ref_node(em, expr.threshold, motion, f"{spec.name}-threshold", scalar_kind)
+    em.graph.add((node, CSTR.threshold, threshold))
+
+
+def emit_band_relation(
+    em: Emission, node: URIRef, spec: ConstraintSpecification, motion: GuardedMotion, scalar_kind: Any, subspace, axis
+) -> None:
+    """A bilateral or outside constraint's lower and upper threshold."""
+    expr = spec.expr
+    em.graph.add((node, RDF.type, BAND_TYPES[type(expr)]))
+    lower = emit_context_ref_node(em, expr.lower, motion, f"{spec.name}-lower", scalar_kind)
+    upper = emit_context_ref_node(em, expr.upper, motion, f"{spec.name}-upper", scalar_kind)
+    em.graph.add((node, CSTR["lower-threshold"], lower))
+    em.graph.add((node, CSTR["upper-threshold"], upper))
+
+
+RELATION_EMITTERS = {
+    EqualityConstraint: emit_equality_relation,
+    GreaterThanConstraint: emit_unilateral_relation,
+    LessThanConstraint: emit_unilateral_relation,
+    BilateralConstraint: emit_band_relation,
+    OutsideConstraint: emit_band_relation,
+}
+
+
 def emit_constraints(
-    em: Emission, motion: GuardedMotion, constraints: list[ConstraintSpecification], world_qtys: dict
+    em: Emission, motion: GuardedMotion, constraints: list[ConstraintSpecification], world_quantities: dict
 ) -> None:
     """Each elapsed, along-path, or quantity constraint of a motion, once."""
     seen = set()
@@ -147,302 +486,33 @@ def emit_constraints(
         if spec.uri in seen:
             continue
         seen.add(spec.uri)
-        node = URIRef(spec.uri)
         view = spec.view
         if view.elapsed is not None:
-            em.graph.add((node, RDF.type, CSTR.Constraint))
-            em.graph.add((node, RDF.type, CSTR_EXT.TimeConstraint))
-            qty_node = owned_uri(em, f"{spec.name}-elapsed", motion)
-            em.graph.add((qty_node, RDF.type, QUDT_SCHEMA.Quantity))
-            emit_quantity_kind(em, qty_node, NS_MM_QUDT_QTY["Time"])
-            em.graph.add((qty_node, QUDT_SCHEMA.unit, DSL_UNITS["s"].iri))
-            em.graph.add((node, CSTR.quantity, qty_node))
-            em.constraint_quantities.setdefault(spec, qty_node)
-            if str(motion.uri) not in em.motion_time_endpoints:
-                entry_node = owned_uri(em, "motion-entry", motion)
-                current_node = owned_uri(em, "current-time", motion)
-                em.graph.add((entry_node, RDF.type, TIME.Instant))
-                em.graph.add((current_node, RDF.type, TIME.Instant))
-                em.motion_time_endpoints[str(motion.uri)] = (entry_node, current_node)
-            entry_node, current_node = em.motion_time_endpoints[str(motion.uri)]
-            observed = view.elapsed.observed
-            begin_node = entry_node
-            if observed is not None:
-                if str(observed.uri) not in em.observation_instants:
-                    instant = owned_uri(em, f"{observed.name}-observed", observed)
-                    em.graph.add((instant, RDF.type, TIME.Instant))
-                    em.graph.add((URIRef(observed.uri), SOSA.phenomenonTime, instant))
-                    em.observation_instants[str(observed.uri)] = instant
-                begin_node = em.observation_instants[str(observed.uri)]
-            interval_node = owned_uri(em, f"{spec.name}-interval", motion)
-            em.graph.add((interval_node, RDF.type, TIME.ProperInterval))
-            em.graph.add((interval_node, TIME.hasBeginning, begin_node))
-            em.graph.add((interval_node, TIME.hasEnd, current_node))
-            em.graph.add((node, TIME.hasTime, interval_node))
-            expr = spec.expr
-            if isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
-                em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
-                em.graph.add(
-                    (
-                        node,
-                        RDF.type,
-                        CSTR.GreaterThanConstraint if isinstance(expr, GreaterThanConstraint) else CSTR.LessThanConstraint,
-                    )
-                )
-                threshold = duration_node(em, expr.threshold, motion, f"{spec.name}-threshold")
-                em.graph.add((node, CSTR.threshold, threshold))
-            else:
-                em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-                stated = duration_node(em, expr.reference, motion, f"{spec.name}-reference")
-                em.reference_plans[spec] = ReferencePlan(stated, None, None, None, stated)
-                em.graph.add((node, CSTR["reference-value"], stated))
-                band = spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration)
-                if band is None:
-                    raise TextXSemanticError(
-                        f"equality constraint '{spec.name}' states no band -- an equality is only ever met "
-                        "within one; write '... within <band>' or declare a default for "
-                        f"'{QuantityType.Duration}' in a 'tolerances' block",
-                        **get_location(spec),
-                    )
-                em.graph.add((node, CSTR_EXT.tolerance, duration_node(em, band, motion, f"{spec.name}-tolerance")))
-            continue
-        if view.moving is not None or view.progress is not None:
-            operand = view.moving or view.progress
-            path = operand.path.quantity.resolved
-            parameter_node, speed_node = em.followed_paths[path]
-            em.graph.add((node, RDF.type, CSTR.Constraint))
-            em.graph.add((node, RDF.type, constraint_type_iri(QuantityType.LinearVelocity)))
-            em.graph.add((node, CSTR.quantity, speed_node))
-            em.constraint_quantities.setdefault(spec, speed_node)
-            em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
-            if view.moving is None:
-                speed = spec.expr.threshold.quantity
-                if not isinstance(speed, ContextQuantity) or speed.resolved.type != QuantityType.LinearVelocity:
-                    raise TextXSemanticError(
-                        f"'{spec.name}' states a minimum speed along a path that is no linear velocity",
-                        **get_location(spec),
-                    )
-                em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
-                em.graph.add((node, RDF.type, CSTR.GreaterThanConstraint))
-                threshold = emit_context_ref_node(em, spec.expr.threshold, motion, f"{spec.name}-threshold")
-                em.graph.add((node, CSTR.threshold, threshold))
-                continue
-            em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-            ctrl = em.controller_by_spec.get(spec)
-            if ctrl is None:
-                raise TextXSemanticError(
-                    f"'{spec.name}' moves along a path no controller drives -- its profile runs "
-                    "in a controller of a constraint handler",
-                    **get_location(spec),
-                )
-            ref_node, profile_node = emit_velocity_profile_reference(
-                em, ctrl, spec, None, QuantityType.LinearVelocity, operand.profile.quantity
-            )
-            em.graph.add((profile_node, GEOM_OP_EXT.path, path_geometry_node(path)))
-            em.graph.add((profile_node, GEOM_OP_EXT["path-parameter"], parameter_node))
-            em.reference_plans[spec] = ReferencePlan(None, None, ref_node, None, ref_node)
-            em.graph.add((node, CSTR["reference-value"], ref_node))
-            emit_constraint_tolerance(em, node, spec, motion, QuantityType.LinearVelocity)
-            continue
-        world_quantity = spec.world_quantity
-        if (
-            isinstance(spec.expr, (GreaterThanConstraint, LessThanConstraint, BilateralConstraint, OutsideConstraint))
-            and spec.view_form != ViewForm.DistanceBetween
-            and view.on is None
-            and view.norm is None
-            and view.axis is None
-            and (
-                view.subspace is not None
-                or (
-                    view.quantity is not None
-                    and view.quantity.type
-                    in {WorldQuantityType.Pose, WorldQuantityType.VelocityTwist, WorldQuantityType.Wrench}
-                )
-            )
-        ):
-            raise TextXSemanticError(
-                f"constraint '{spec.name}' orders a multi-dimensional view -- select one axis "
-                "or author `distance between` two poses",
-                **get_location(spec),
-            )
-        if (
-            not spec.disabled
-            and view.binary is None
-            and world_quantity is not None
-            and spec.view_subspace is None
-        ):
-            raise TextXSemanticError(f"constraint '{spec.name}' selects no subspace", **get_location(spec))
-        qty = resolve_constraint_quantity(em, spec, world_qtys)
-        axis = str(view.axis) if view.axis is not None else None
-        if qty is None:
-            context_qty = view.quantity.resolved if isinstance(view.quantity, ContextQuantity) else None
-            if context_qty is None and view.expr is None:
-                raise ValueError(f"constraint '{spec.name}' resolves to no world quantity")
-            subspace = spec.view_subspace if context_qty is not None and view.subspace else None
-            if context_qty is not None:
-                if view.subspace is not None and context_subspace_kind(context_qty, str(view.subspace), axis) is not None:
-                    qty_node = emit_context_ref_view_node(em, context_qty, str(view.subspace), axis)
-                else:
-                    qty_node = URIRef(context_qty.uri)
-            else:
-                tree = op_tree(view.expr)
-                if not isinstance(tree, QOpNode):
-                    qty_node = emit_expr_leaf(em, tree, motion, "expr")
-                else:
-                    expr_kind = infer(tree)
-                    # the downstream id is the last segment only
-                    qty_node = URIRef(f"{spec.uri}/expr-{motion.name}-{spec.name}")
-                    emit_op_tree(em, tree, motion, qty_node, qty_node)
-                    em.graph.add((qty_node, RDF.type, QUDT_SCHEMA.Quantity))
-                    emit_quantity_kind(em, qty_node, QUDT_KIND_BY_QUANTITY_TYPE[expr_kind])
-                    em.graph.add((qty_node, QUDT_SCHEMA.unit, SCALAR_UNIT.get(expr_kind, QUDT_UNIT.UNITLESS)))
-                    if spec in em.controller_by_spec:
-                        emit_expression_gradient(em, tree, qty_node, motion, world_qtys)
+            emit_form = emit_elapsed_constraint
+        elif view.moving is not None or view.progress is not None:
+            emit_form = emit_along_path_constraint
         else:
-            subspace = spec.view_subspace
-            pose = qty.type == WorldQuantityType.Pose
-            if pose and axis is None and (
-                subspace == "orientation"
-                or subspace == "rotation"
-                or (subspace in {"position", "distance"} and spec.view_form != ViewForm.DistanceBetween)
-            ):
-                qty_node = view_node(em, view, motion)
-            elif axis is None and ((subspace == "pose" and pose) or qty.type in JOINT_TYPES):
-                qty_node = URIRef(qty.uri)
-            elif spec.view_form in ANGLE_VIEW_FORMS:
-                qty_node = owned_uri(em, alignment_id(qty, spec), motion)
-            else:
-                qty_node = owned_uri(em, constraint_scalar_id(qty, spec), motion)
-        scalar_t = constraint_kind(spec)
-        em.graph.add((node, RDF.type, CSTR.Constraint))
-        em.graph.add((node, RDF.type, constraint_type_iri(scalar_t)))
-        em.graph.add((node, CSTR.quantity, qty_node))
-        em.constraint_quantities.setdefault(spec, qty_node)
-        if view.on is not None:
-            path = view.on.path.quantity.resolved
-            em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-            path_reference = emit_context_ref_view_node(em, path, subspace, axis)
-            em.reference_plans[spec] = ReferencePlan(
-                None, path_reference, None, None, path_reference
-            )
-            em.graph.add((node, CSTR["reference-value"], path_reference))
-            em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
-            emit_constraint_tolerance(em, node, spec, motion, scalar_t)
-            continue
-        expr = spec.expr
-        if isinstance(expr, EqualityConstraint):
-            em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
-            stated = emit_context_ref_node(em, expr.reference, motion, f"{spec.name}-ref", scalar_t)
-            reference_qty = expr.reference.quantity
-            if isinstance(reference_qty, ContextQuantity):
-                reference_qty = reference_qty.resolved
-            if (
-                isinstance(reference_qty, ContextQuantity)
-                and axis is None
-                and reference_qty.type in {QuantityType.Pose, ReferenceGeneratorType.Path}
-                and subspace in {"position", "orientation"}
-            ):
-                # naming the pooled relation would state measured == reference
-                stated = emit_context_ref_view_node(em, reference_qty, subspace, None)
-            profile_node = admittance_node = None
-            profiled = em.profiled_controller_by_spec.get(spec)
-            if profiled is not None:
-                profile_node, _profile_op = emit_velocity_profile_reference(
-                    em, profiled, spec, stated, scalar_t, None
-                )
-            if isinstance(reference_qty, ContextQuantity) and reference_qty.type == ReferenceGeneratorType.Admittance:
-                ctrl = em.controller_by_spec.get(spec)
-                if ctrl is None:
-                    raise TextXSemanticError(
-                        f"'{spec.name}' yields to admittance '{reference_qty.name}' no controller "
-                        "drives -- the filter runs in a controller of a constraint handler",
-                        **get_location(spec),
-                    )
-                admittance = reference_qty.value
-                admittance_node = declared_uri(f"{spec.name}-{ctrl.name}-admit-ref", ctrl)
-                add_quantity(em, admittance_node, scalar_t)
-                op_node = declared_uri(f"admit-{spec.name}-{ctrl.name}", ctrl)
-                em.graph.add((op_node, RDF.type, ALGO_EXT.Admittance))
-                em.graph.add((op_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
-                em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, admittance.force, reference_qty)))
-                deadband_unit = DSL_UNITS[admittance.deadband_unit or "N"].iri
-                parameters = [
-                    (ALGO_EXT.mass, "mass", admittance.mass, URI_QUDT_QK_MASS, QUDT_UNIT["KiloGM"]),
-                    (ALGO_EXT.damping, "damping", admittance.damping, None, QUDT_UNIT["N-SEC-PER-M"]),
-                    (ALGO_EXT.stiffness, "stiffness", admittance.stiffness, None, QUDT_UNIT["N-PER-M"]),
-                    (
-                        ALGO_EXT["maximum-velocity"],
-                        "max-velocity",
-                        admittance.max_velocity,
-                        QUDT_QKIND.LinearVelocity,
-                        DSL_UNITS[admittance.max_velocity_unit or "m/s"].iri,
-                    ),
-                    (
-                        ALGO_EXT["maximum-absolute-value"],
-                        "max-excursion",
-                        admittance.max_excursion,
-                        URI_QUDT_QK_LENGTH,
-                        DSL_UNITS[admittance.max_excursion_unit or "m"].iri,
-                    ),
-                    (CSTR["lower-threshold"], "lower-threshold", -float(admittance.deadband), QUDT_QKIND.Force, deadband_unit),
-                    (CSTR["upper-threshold"], "upper-threshold", float(admittance.deadband), QUDT_QKIND.Force, deadband_unit),
-                    (
-                        ALGO_EXT["release-threshold"],
-                        "release-threshold",
-                        admittance.release_threshold,
-                        QUDT_QKIND.Force,
-                        DSL_UNITS[admittance.release_threshold_unit or admittance.deadband_unit or "N"].iri,
-                    ),
-                ]
-                for term, suffix, number, qkind, unit in parameters:
-                    em.graph.add((op_node, term, emit_scalar_quantity(em, URIRef(f"{op_node}-{suffix}"), number, qkind, unit)))
-                em.graph.add((op_node, ALGO_EXT.out, admittance_node))
-            reference = admittance_node or profile_node or stated
-            em.reference_plans[spec] = ReferencePlan(stated, None, profile_node, admittance_node, reference)
-            em.graph.add((node, CSTR["reference-value"], reference))
-        elif isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
-            em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
-            em.graph.add(
-                (
-                    node,
-                    RDF.type,
-                    CSTR.GreaterThanConstraint if isinstance(expr, GreaterThanConstraint) else CSTR.LessThanConstraint,
-                )
-            )
-            threshold = emit_context_ref_node(em, expr.threshold, motion, f"{spec.name}-threshold", scalar_t)
-            em.graph.add((node, CSTR.threshold, threshold))
-        elif isinstance(expr, (BilateralConstraint, OutsideConstraint)):
-            em.graph.add(
-                (
-                    node,
-                    RDF.type,
-                    CSTR.BilateralConstraint if isinstance(expr, BilateralConstraint) else CSTR_EXT.OutsideConstraint,
-                )
-            )
-            lower = emit_context_ref_node(em, expr.lower, motion, f"{spec.name}-lower", scalar_t)
-            upper = emit_context_ref_node(em, expr.upper, motion, f"{spec.name}-upper", scalar_t)
-            em.graph.add((node, CSTR["lower-threshold"], lower))
-            em.graph.add((node, CSTR["upper-threshold"], upper))
-        emit_constraint_tolerance(em, node, spec, motion, scalar_t)
+            emit_form = emit_quantity_constraint
+        emit_form(em, URIRef(spec.uri), spec, motion, world_quantities)
 
 
 def emit_velocity_profile_reference(
     em: Emission,
-    ctrl: ControllerEntry,
+    controller: ControllerEntry,
     spec: ConstraintSpecification,
     goal_node: URIRef | None,
-    scalar_t: Any,
-    profile_qty: ContextQuantity | None,
+    scalar_kind: Any,
+    profile_quantity: ContextQuantity | None,
 ) -> tuple[URIRef, URIRef]:
     """A profiled setpoint toward GOAL_NODE (the profile's top speed when None), in the driven quantity's kind.
 
     Returns the setpoint and the profile op computing it.
     """
-    profile_qty = (profile_qty if profile_qty is not None else ctrl.params.profile.quantity).resolved
-    profile = profile_qty.value
-    out_node = declared_uri(f"{spec.name}-{ctrl.name}-profile-ref", ctrl)
-    add_quantity(em, out_node, scalar_t)
-    op_node = declared_uri(f"profile-{spec.name}-{ctrl.name}", ctrl)
+    profile_quantity = (profile_quantity if profile_quantity is not None else controller.params.profile.quantity).resolved
+    profile = profile_quantity.value
+    out_node = declared_uri(f"{spec.name}-{controller.name}-profile-ref", controller)
+    add_quantity(em, out_node, scalar_kind)
+    op_node = declared_uri(f"profile-{spec.name}-{controller.name}", controller)
     em.graph.add((op_node, RDF.type, ALGO_EXT.VelocityProfile))
     em.graph.add((op_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
     limits = [
@@ -456,18 +526,18 @@ def emit_velocity_profile_reference(
         if ref.bare is not None:
             limit_node = emit_scalar_quantity(
                 em,
-                declared_uri(f"{profile_qty.name}-{suffix}", profile_qty),
+                declared_uri(f"{profile_quantity.name}-{suffix}", profile_quantity),
                 float(ref.bare.value),
                 QUDT_KIND_BY_QUANTITY_TYPE[kind],
                 DSL_UNITS[ref.bare.unit].iri,
             )
         else:
-            limit_node = emit_context_ref_node(em, ref, profile_qty, suffix)
+            limit_node = emit_context_ref_node(em, ref, profile_quantity, suffix)
         limit_nodes[term] = limit_node
         em.graph.add((op_node, term, limit_node))
     em.graph.add((op_node, ALGO_EXT.target, goal_node or limit_nodes[ALGO_EXT["maximum-velocity"]]))
     if profile.measured_velocity is not None:
-        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, profile.measured_velocity, profile_qty)))
+        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, profile.measured_velocity, profile_quantity)))
     em.graph.add((op_node, ALGO_EXT.shape, ALGO_EXT[profile.shape or "trapezoidal"]))
     em.graph.add((op_node, ALGO_EXT.out, out_node))
     return out_node, op_node
@@ -553,7 +623,7 @@ def emit_detect_acts(em: Emission, motion: GuardedMotion) -> None:
         em.graph.add((node, CSTR["reference-value"], reference))
 
 
-def emit_motion_spec(em: Emission, motion: GuardedMotion) -> None:
+def emit_guarded_motion(em: Emission, motion: GuardedMotion) -> None:
     """The guarded motion: its context members and its when, while and until constraints."""
     motion_node = owned_uri(em, f"motion-{motion.name}", motion)
     em.graph.add((motion_node, RDF.type, MOT.GuardedMotion))

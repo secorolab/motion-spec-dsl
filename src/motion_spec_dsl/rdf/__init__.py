@@ -3,6 +3,6 @@
 # Author: Vamsi Kalagaturu
 """Motion-specification RDF/JSON-LD emission package."""
 
-from motion_spec_dsl.rdf.dataset import build_dataset
+from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
 
-__all__ = ["build_dataset"]
+__all__ = ["create_motion_spec_model_graph"]

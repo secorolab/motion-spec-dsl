@@ -83,6 +83,12 @@ WHOLE_VIEW_TYPES = {
     WorldQuantityType.JointVelocity,
     WorldQuantityType.JointForce,
 }
+POSE_PART_OF_SUBSPACE = {
+    "distance": "position",
+    "position": "position",
+    "orientation": "orientation",
+    "rotation": "orientation",
+}
 
 
 def emit_geom_relation(
@@ -164,18 +170,18 @@ def emit_combined_pose_coordinate(
     em: Emission, node: URIRef, pose_relation: URIRef, orientation=None
 ) -> None:
     """Complete a pose coordinate whose position and orientation share one node."""
-    pose_of, pose_wrt, pose_asb = em.frame_coords[node]
+    pose_of, pose_wrt, pose_seen_by = em.pose_frames[node]
     position_relation = emit_geom_relation(
         em,
         node,
         "position",
         frame_origin(em, pose_of),
         frame_origin(em, pose_wrt),
-        pose_asb,
+        pose_seen_by,
         (URI_QUDT_QK_LENGTH,),
     )
     orientation_relation = emit_geom_relation(
-        em, node, "orientation", pose_of, pose_wrt, pose_asb, (QUDT_QKIND.PlaneAngle,)
+        em, node, "orientation", pose_of, pose_wrt, pose_seen_by, (QUDT_QKIND.PlaneAngle,)
     )
     em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
     if orientation is not None:
@@ -192,7 +198,7 @@ def emit_pose_frames(em: Emission, node: URIRef, frames: tuple[str, str, str], o
     relation = emit_geom_relation(
         em, node, "pose", of_node, wrt_node, seen_by_node, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
     )
-    em.frame_coords[node] = (of_node, wrt_node, seen_by_node)
+    em.pose_frames[node] = (of_node, wrt_node, seen_by_node)
     return relation
 
 
@@ -366,7 +372,7 @@ def map_view(
     view_type: URIRef | None,
     superobject: URIRef,
     subobject: URIRef,
-    subspace: URIRef,
+    subspace: URIRef | None,
     axis: str | None = None,
 ) -> None:
     """The map:View exposing SUPEROBJECT's SUBSPACE (and AXIS) as SUBOBJECT."""
@@ -375,7 +381,8 @@ def map_view(
         em.graph.add((view_uri, RDF.type, view_type))
     em.graph.add((view_uri, MAP.superobject, superobject))
     em.graph.add((view_uri, MAP.subobject, subobject))
-    em.graph.add((view_uri, MAP.subspace, subspace))
+    if subspace is not None:
+        em.graph.add((view_uri, MAP.subspace, subspace))
     if axis is not None:
         em.graph.add((view_uri, MAP.axis, MAP[axis]))
 
@@ -389,23 +396,23 @@ def component_view(em: Emission, coord_node: URIRef, domain: str) -> URIRef:
 
 def register_pose_part_view(
     em: Emission, scalar_uri: URIRef, quantity: WorldQuantity, part: str, owner
-) -> None:
-    """Expose a pose's whole position or orientation through its coordinate view."""
-    if scalar_uri in em.emitted_pose_parts:
-        return
-    em.emitted_pose_parts.add(scalar_uri)
+) -> URIRef:
+    """Expose a pose's whole position or orientation through its coordinate view, and return that view."""
     pose_node = URIRef(quantity.uri)
-    view_uri = owned_uri(em, f"view-{scalar_id(quantity, part, None)}", owner)
-    if view_uri not in em.emitted_views:
-        map_view(
-            em,
-            view_uri,
-            MAP_EXT.PoseCoordinateView,
-            pose_node,
-            em.component_relations[(pose_node, part)],
-            MAP_EXT[part],
-        )
-    em.component_views.setdefault((pose_node, part), view_uri)
+    if scalar_uri not in em.emitted_pose_parts:
+        em.emitted_pose_parts.add(scalar_uri)
+        view_uri = owned_uri(em, f"view-{scalar_id(quantity, part, None)}", owner)
+        if view_uri not in em.emitted_views:
+            map_view(
+                em,
+                view_uri,
+                MAP_EXT.PoseCoordinateView,
+                pose_node,
+                em.component_relations[(pose_node, part)],
+                MAP_EXT[part],
+            )
+        em.component_views.setdefault((pose_node, part), view_uri)
+    return component_view(em, pose_node, part)
 
 
 def register_world_component_view(
@@ -417,14 +424,58 @@ def register_world_component_view(
     owner,
 ) -> None:
     """One subspace of a twist or wrench: one axis, or the whole 3-vector."""
-    spec = WORLD_SPECS.get(quantity.type)
-    view = spec.views.get(mapped_subspace) if spec is not None else None
-    if view is None:
+    world_spec = WORLD_SPECS.get(quantity.type)
+    world_view = world_spec.views.get(mapped_subspace) if world_spec is not None else None
+    if world_view is None:
         return
     add_quantity(em, scalar_uri, scalar_type(quantity, mapped_subspace, axis))
     view_uri = owned_uri(em, f"view-{scalar_id(quantity, mapped_subspace, axis)}", owner)
     if view_uri not in em.emitted_views:
-        map_view(em, view_uri, view.view_type, URIRef(quantity.uri), scalar_uri, MAP[view.subspace], axis)
+        map_view(em, view_uri, world_view.view_type, URIRef(quantity.uri), scalar_uri, MAP[world_view.subspace], axis)
+
+
+def norm_view_node(em: Emission, view: View, owner) -> URIRef:
+    """A norm view's scalar, and the norm op over the 3-vector it reads, across a direction when named."""
+    quantity = view.quantity
+    vector = quantity.resolved if isinstance(quantity, WorldQuantity) else quantity
+    if not isinstance(vector, WorldQuantity) or view.subspace is None or view.axis is not None:
+        raise TextXSemanticError(f"norm of '{vector.name}' is no 3-vector view", **get_location(view))
+    selected_subspace = str(view.subspace)
+    mapped_subspace = selected_subspace if quantity.type == WorldQuantityType.Pose and selected_subspace == "position" else SUBSPACE_ALIAS.get(selected_subspace, selected_subspace)
+    vector_uri = owned_uri(em, scalar_id(quantity, mapped_subspace, None), owner)
+    if quantity.type == WorldQuantityType.Pose:
+        in_node = register_pose_part_view(em, vector_uri, quantity, "position", owner)
+    else:
+        register_world_component_view(em, vector_uri, quantity, mapped_subspace, None, owner)
+        in_node = vector_uri
+    across = view.norm.across.quantity if view.norm.across is not None else None
+    if isinstance(across, ContextQuantity):
+        across = across.resolved
+    if view.norm.across is not None:
+        if not isinstance(across, ContextQuantity) or across.type != QuantityType.Direction:
+            raise TextXSemanticError(
+                f"norm of '{vector.name}.{selected_subspace}' is taken across no direction", **get_location(view)
+            )
+        vector_frame = quantity_axis_frame(vector)
+        direction_frame = geo_prop(across.props, "as-seen-by")
+        if vector_frame != direction_frame:
+            raise TextXSemanticError(
+                f"norm of '{vector.name}.{selected_subspace}' across '{across.name}' -- the direction is "
+                f"seen by '{direction_frame}', the vector by '{vector_frame}'",
+                **get_location(view),
+            )
+    norm_scalar_id = norm_id(quantity, mapped_subspace, across.name if across is not None else None)
+    norm_uri = owned_uri(em, norm_scalar_id, owner)
+    add_quantity(em, norm_uri, NORM_SCALAR_TYPES[scalar_type(quantity, mapped_subspace, None)])
+    op_node = owned_uri(em, f"compute-{norm_scalar_id}", owner)
+    if op_node not in em.emitted_norm_ops:
+        em.emitted_norm_ops.add(op_node)
+        em.graph.add((op_node, RDF.type, GEOM_OP_EXT.VectorNorm))
+        em.graph.add((op_node, GEOM_OP["in"], in_node))
+        if across is not None:
+            em.graph.add((op_node, GEOM_OP.direction, URIRef(across.uri)))
+        em.graph.add((op_node, GEOM_OP_EXT.norm, norm_uri))
+    return norm_uri
 
 
 def view_node(em: Emission, view: Any, owner) -> URIRef:
@@ -432,47 +483,7 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
     if isinstance(view, View) and isinstance(view.binary, DistanceBetweenView):
         return owned_uri(em, f"distance-{view.binary.left.name}-{view.binary.right.name}", owner)
     if isinstance(view, View) and view.norm is not None:
-        quantity = view.quantity
-        vector = quantity.resolved if isinstance(quantity, WorldQuantity) else quantity
-        if not isinstance(vector, WorldQuantity) or view.subspace is None or view.axis is not None:
-            raise TextXSemanticError(f"norm of '{vector.name}' is no 3-vector view", **get_location(view))
-        selected = str(view.subspace)
-        mapped = selected if quantity.type == WorldQuantityType.Pose and selected == "position" else SUBSPACE_ALIAS.get(selected, selected)
-        vector_uri = owned_uri(em, scalar_id(quantity, mapped, None), owner)
-        if quantity.type == WorldQuantityType.Pose:
-            register_pose_part_view(em, vector_uri, quantity, "position", owner)
-            in_node = component_view(em, URIRef(quantity.uri), "position")
-        else:
-            register_world_component_view(em, vector_uri, quantity, mapped, None, owner)
-            in_node = vector_uri
-        across = view.norm.across.quantity if view.norm.across is not None else None
-        if isinstance(across, ContextQuantity):
-            across = across.resolved
-        if view.norm.across is not None:
-            if not isinstance(across, ContextQuantity) or across.type != QuantityType.Direction:
-                raise TextXSemanticError(
-                    f"norm of '{vector.name}.{selected}' is taken across no direction", **get_location(view)
-                )
-            vector_frame = quantity_axis_frame(vector)
-            direction_frame = geo_prop(across.props, "as-seen-by")
-            if vector_frame != direction_frame:
-                raise TextXSemanticError(
-                    f"norm of '{vector.name}.{selected}' across '{across.name}' -- the direction is "
-                    f"seen by '{direction_frame}', the vector by '{vector_frame}'",
-                    **get_location(view),
-                )
-        identifier = norm_id(quantity, mapped, across.name if across is not None else None)
-        norm_uri = owned_uri(em, identifier, owner)
-        add_quantity(em, norm_uri, NORM_SCALAR_TYPES[scalar_type(quantity, mapped, None)])
-        op_node = owned_uri(em, f"compute-{identifier}", owner)
-        if op_node not in em.emitted_norm_ops:
-            em.emitted_norm_ops.add(op_node)
-            em.graph.add((op_node, RDF.type, GEOM_OP_EXT.VectorNorm))
-            em.graph.add((op_node, GEOM_OP["in"], in_node))
-            if across is not None:
-                em.graph.add((op_node, GEOM_OP.direction, URIRef(across.uri)))
-            em.graph.add((op_node, GEOM_OP_EXT.norm, norm_uri))
-        return norm_uri
+        return norm_view_node(em, view, owner)
     quantity = view.quantity
     if not isinstance(quantity, WorldQuantity):
         return owned_uri(em, quantity.name, owner)
@@ -486,27 +497,23 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
         return URIRef(quantity.uri)
     subspace = str(view.subspace)
     axis = str(view.axis) if view.axis is not None else None
-    pose = quantity.type == WorldQuantityType.Pose
-    if pose and subspace in {"position", "orientation"} and axis is None:
-        mapped = subspace
+    is_pose = quantity.type == WorldQuantityType.Pose
+    if is_pose and subspace in {"position", "orientation"} and axis is None:
+        mapped_subspace = subspace
     else:
-        mapped = SUBSPACE_ALIAS.get(subspace, subspace)
-    scalar_uri = owned_uri(em, scalar_id(quantity, mapped, axis), owner)
-    if pose and mapped in {"distance", "rotation"} and axis is not None:
-        view_uri = owned_uri(em, f"view-{scalar_id(quantity, mapped, axis)}", owner)
-        pose_view = WORLD_SPECS[WorldQuantityType.Pose].views.get(mapped)
+        mapped_subspace = SUBSPACE_ALIAS.get(subspace, subspace)
+    scalar_uri = owned_uri(em, scalar_id(quantity, mapped_subspace, axis), owner)
+    if is_pose and mapped_subspace in {"distance", "rotation"} and axis is not None:
+        view_uri = owned_uri(em, f"view-{scalar_id(quantity, mapped_subspace, axis)}", owner)
+        pose_view = WORLD_SPECS[WorldQuantityType.Pose].views.get(mapped_subspace)
         if view_uri not in em.emitted_views and pose_view is not None:
-            add_quantity(em, scalar_uri, scalar_type(quantity, mapped, axis))
+            add_quantity(em, scalar_uri, scalar_type(quantity, mapped_subspace, axis))
             map_subspace = MAP_EXT.orientation if pose_view.subspace == "rotation" else MAP_EXT.position
             map_view(em, view_uri, None, URIRef(quantity.uri), scalar_uri, map_subspace, axis)
-    elif pose and mapped in {"distance", "position"} and axis is None:
-        register_pose_part_view(em, scalar_uri, quantity, "position", owner)
-        return component_view(em, URIRef(quantity.uri), "position")
-    elif pose and mapped in {"orientation", "rotation"} and axis is None:
-        register_pose_part_view(em, scalar_uri, quantity, "orientation", owner)
-        return component_view(em, URIRef(quantity.uri), "orientation")
-    elif axis is not None or (quantity.type == WorldQuantityType.Wrench and mapped in {"force", "torque"}):
-        register_world_component_view(em, scalar_uri, quantity, mapped, axis, owner)
+    elif is_pose and axis is None and mapped_subspace in POSE_PART_OF_SUBSPACE:
+        return register_pose_part_view(em, scalar_uri, quantity, POSE_PART_OF_SUBSPACE[mapped_subspace], owner)
+    elif axis is not None or (quantity.type == WorldQuantityType.Wrench and mapped_subspace in {"force", "torque"}):
+        register_world_component_view(em, scalar_uri, quantity, mapped_subspace, axis, owner)
     return scalar_uri
 
 
@@ -518,8 +525,8 @@ def emit_profile_view_node(em: Emission, view: View, owner) -> URIRef:
         return node
     subspace = SUBSPACE_ALIAS.get(str(view.subspace), str(view.subspace))
     axis = str(view.axis)
-    spec = WORLD_SPECS.get(quantity.type)
-    world_view = spec.views.get(subspace) if spec is not None else None
+    world_spec = WORLD_SPECS.get(quantity.type)
+    world_view = world_spec.views.get(subspace) if world_spec is not None else None
     if world_view is None:
         return node
     add_quantity(em, node, scalar_type(quantity, subspace, axis))

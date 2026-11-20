@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
-from rdflib.graph import Dataset
+from rdflib.graph import Graph
 from rdflib.namespace import RDF, XSD, Namespace
 from rdflib.term import Literal, URIRef
 from textx.scoping import get_included_models
@@ -29,16 +29,15 @@ from motion_spec_dsl.vocab import GEOM_COORD, MAP, QUDT_QKIND, QUDT_SCHEMA
 
 
 class Emission:
-    """What one dataset's emission resolves once and remembers: plans, indexes, emitted nodes."""
+    """What one graph's emission resolves once and remembers: plans, indexes, emitted nodes."""
 
-    def __init__(self, model: Model) -> None:
+    def __init__(self, model: Model, graph: Graph) -> None:
         self.model = model
-        self.models = get_included_models(model)
-        self.dataset = Dataset()
+        self.included_models = get_included_models(model)
+        self.graph = graph
         for prefix, namespace in GRAPH_BINDINGS:
-            self.dataset.bind(prefix, namespace)
-        self.graph = self.dataset.default_graph
-        specs = [spec for included in self.models if isinstance(included, Model) for spec in included.specs]
+            graph.bind(prefix, namespace)
+        specs = [spec for included in self.included_models if isinstance(included, Model) for spec in included.specs]
         self.handlers = [spec for spec in specs if isinstance(spec, ConstraintHandler)]
         self.default_ns_owner = next(iter(self.handlers), None)
         self.tolerance_defaults = {
@@ -47,11 +46,11 @@ class Emission:
             if isinstance(spec, ToleranceDefaults)
             for entry in spec.defaults
         }
-        self.plans: dict[ConstraintSpecification, Any] = {}
-        self.derived_scalars: dict[ContextQuantity, WorldQuantity] = {}
-        self.derived_specs: dict[Any, ConstraintSpecification] = {}
+        self.view_plans: dict[ConstraintSpecification, Any] = {}
+        self.derived_scalar_carriers: dict[ContextQuantity, WorldQuantity] = {}
+        self.derived_scalar_specs: dict[Any, ConstraintSpecification] = {}
         self.derived_scalar_declarations: list[tuple[Any, URIRef]] = []
-        self.frame_coords: dict[URIRef, tuple[URIRef, URIRef, URIRef]] = {}
+        self.pose_frames: dict[URIRef, tuple[URIRef, URIRef, URIRef]] = {}
         # relations pool by frame pair
         self.component_relations: dict[tuple[URIRef, str], URIRef] = {}
         self.component_views: dict[tuple[URIRef, str], URIRef] = {}
@@ -68,12 +67,12 @@ class Emission:
                 self.controller_by_spec.setdefault(spec, controller)
                 if controller.params.profile is not None:
                     self.profiled_controller_by_spec.setdefault(spec, controller)
-                driven = spec.view.quantity
-                self.driven_quantities.add(driven.resolved if isinstance(driven, ContextQuantity) else driven)
+                driven_quantity = spec.view.quantity
+                self.driven_quantities.add(driven_quantity.resolved if isinstance(driven_quantity, ContextQuantity) else driven_quantity)
         self.expression_plans: dict[URIRef, Any] = {}
         self.emitted_bands: set[URIRef] = set()
         self.emitted_distance_ops: set[str] = set()
-        self.emitted_alignment_ops: set[str] = set()
+        self.emitted_angle_ops: set[str] = set()
         self.emitted_geometric_distance_ops: set[str] = set()
         self.emitted_norm_ops: set[URIRef] = set()
         self.emitted_views: set[URIRef] = set()

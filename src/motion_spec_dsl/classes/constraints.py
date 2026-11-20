@@ -155,14 +155,14 @@ class ConstraintSpecification(NamedNamespaceObject):
             if isinstance(quantity, WorldQuantity):
                 return WHOLE_QUANTITY_SUBSPACES.get(quantity.type)
             return None
-        selected = str(view.subspace)
+        selected_subspace = str(view.subspace)
         whole_pose_part = (
             isinstance(quantity, WorldQuantity)
             and quantity.type == WorldQuantityType.Pose
-            and selected in {"position", "orientation"}
+            and selected_subspace in {"position", "orientation"}
             and view.axis is None
         )
-        return selected if whole_pose_part else SUBSPACE_ALIAS.get(selected, selected)
+        return selected_subspace if whole_pose_part else SUBSPACE_ALIAS.get(selected_subspace, selected_subspace)
 
 
 class GoalStatusConstraint(NamedNamespaceObject):

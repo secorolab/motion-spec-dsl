@@ -9,18 +9,19 @@ import json
 import logging
 import os
 import re
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 from rdf_utils import DatasetFormat
 from rdf_utils.constraints import check_shacl_constraints
+from rdf_utils.models.prov import capture_file_prov, create_pkg_bundle, load_transformation_prov
+from rdf_utils.models.textx import record_model_to_graph
 from rdf_utils.namespace import URL_MM_PROV_EXT_SHACL, URL_MM_PROV_SHACL
 from rdf_utils.resolver import install_resolver
-from rdflib import Dataset, URIRef
+from rdflib import PROV, TIME, Dataset, URIRef
+from textx import get_location
 
-from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf.provenance import record_generation
+from motion_spec_dsl.classes.motion_spec import ExecutionContext
+from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
 from motion_spec_dsl.vocab import SHAPES
 
 log = logging.getLogger(__name__)
@@ -76,10 +77,27 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     provenance bundle. DATASET_FORMAT is one of `DatasetFormat`.
     """
     dataset_format = DatasetFormat(dataset_format)
-    started = datetime.now(UTC)
-    dataset, context = build_dataset(model)
+    document = Dataset(default_union=True)
+    bundle_id, info = create_pkg_bundle(document, "motion_spec_dsl")
+    graph_id = record_model_to_graph(model, document, bundle_id, info.purl, create_motion_spec_model_graph)
+    bundle = document.graph(bundle_id)
+    roots: dict[Path, URIRef] = {}
+    configs = {
+        capture_file_prov(
+            bundle, Path(get_location(spec)["filename"]).parent / Path(spec.config).expanduser(), roots=roots
+        )
+        for spec in model.specs
+        if isinstance(spec, ExecutionContext) and spec.config
+    }
+    activity = bundle.value(graph_id, PROV.wasGeneratedBy)
+    started = bundle.value(activity, TIME.hasBeginning)
+    ended = bundle.value(activity, TIME.hasEnd)
+    assert isinstance(activity, URIRef) and isinstance(started, URIRef) and isinstance(ended, URIRef)
+    load_transformation_prov(
+        bundle, configs, [graph_id], info.purl, activity_id=activity, started=started, ended=ended
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
-    terms = {term for triple in dataset.default_graph for term in triple if isinstance(term, URIRef)}
+    terms = {term for triple in document.graph(graph_id) for term in triple if isinstance(term, URIRef)}
     shapes = {
         shape
         for namespace, files in SHAPES.items()
@@ -100,19 +118,9 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
         "@id": "https://secorolab.github.io/models/generated/",
         "@graph": [{"constraints": list(shapes)}],
     }
-    document = Dataset(default_union=True)
     document.parse(data=json.dumps(manifest), format="json-ld")
-    model_name = URIRef(uuid4().urn)
-    model_graph = document.graph(model_name)
-    model_graph += dataset.default_graph
     install_resolver()
-    check_shacl_constraints(
-        record_generation(document, model, model_name, started),
-        {URL_MM_PROV_SHACL: "turtle", URL_MM_PROV_EXT_SHACL: "turtle"},
-    )
-    # PROV's published context drops qualified-usage nodes
-    path.write_text(
-        document.serialize(format=dataset_format, indent=2, context=[manifest["@context"], context])
-    )
+    check_shacl_constraints(bundle, {URL_MM_PROV_SHACL: "turtle", URL_MM_PROV_EXT_SHACL: "turtle"})
+    path.write_text(document.serialize(format=dataset_format, indent=2, auto_compact=True))
     log.info("wrote %s", path)
     return document

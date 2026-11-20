@@ -30,7 +30,7 @@ from motion_spec_dsl.classes.context import (
     op_tree,
 )
 from motion_spec_dsl.classes.coordinates import PoseCoordinate
-from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer, resolve_leaf
+from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer, leaf_type
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.classes.views import (
     POSE_KINDS,
@@ -44,10 +44,9 @@ from motion_spec_dsl.rdf.emission import (
     declared_uri,
     emit_quantity_kind,
     emit_scalar_quantity,
-    emit_view,
     owned_uri,
 )
-from motion_spec_dsl.rdf.geometry import emit_direction_coordinate, view_node
+from motion_spec_dsl.rdf.geometry import emit_direction_coordinate, map_view, view_node
 from motion_spec_dsl.rdf.model import SCALAR_UNIT
 from motion_spec_dsl.rdf.plans import (
     GeometricDistancePlan,
@@ -113,10 +112,10 @@ def emit_op_tree(
         operand_out = URIRef(f"{stem}-{operand.op}-{child_path}-out")
         em.operand_outputs[(stem, child_path)] = operand_out
         emit_op_tree(em, operand, owner, stem, operand_out, child_path)
-        qty_type = infer(operand)
+        quantity_type = infer(operand)
         em.graph.add((operand_out, RDF.type, QUDT_SCHEMA.Quantity))
-        emit_quantity_kind(em, operand_out, QUDT_KIND_BY_QUANTITY_TYPE[qty_type])
-        em.graph.add((operand_out, QUDT_SCHEMA.unit, SCALAR_UNIT.get(qty_type, QUDT_UNIT.UNITLESS)))
+        emit_quantity_kind(em, operand_out, QUDT_KIND_BY_QUANTITY_TYPE[quantity_type])
+        em.graph.add((operand_out, QUDT_SCHEMA.unit, SCALAR_UNIT.get(quantity_type, QUDT_UNIT.UNITLESS)))
         operand_nodes.append(operand_out)
     em.graph.add((op_node, RDF.type, OP_TYPES[tree.op]))
     if tree.op == "subtract":
@@ -135,7 +134,7 @@ def emit_expr_leaf(em: Emission, leaf: Any, owner: Any, suffix: str) -> URIRef:
     """An expression leaf's node: a world quantity's view, or a context reference typed as inferred."""
     if isinstance(leaf.quantity, WorldQuantity):
         return view_node(em, leaf, owner)
-    return emit_context_ref_node(em, leaf, owner, suffix, resolve_leaf(leaf))
+    return emit_context_ref_node(em, leaf, owner, suffix, leaf_type(leaf))
 
 
 def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace: str | None, axis: str | None) -> URIRef:
@@ -146,11 +145,11 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     scalar_kind = context_subspace_kind(quantity, subspace, axis)
     if scalar_kind is None:
         return URIRef(quantity.uri)
-    pose_part = quantity.type in POSE_KINDS and subspace in POSE_PART_SUBSPACES
+    is_pose_part = quantity.type in POSE_KINDS and subspace in POSE_PART_SUBSPACES
     part = None
     if subspace is None:
         view_type, view_subspace = None, None
-    elif pose_part:
+    elif is_pose_part:
         view_type, view_subspace = MAP_EXT.PoseCoordinateView, POSE_PART_SUBSPACES[subspace]
         part = subspace
     else:
@@ -159,7 +158,7 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     node = URIRef(f"{quantity.uri}.{suffix}")
     position = quantity.value.position if isinstance(quantity.value, PoseCoordinate) else None
     if (
-        pose_part
+        is_pose_part
         and subspace == "position"
         and axis is not None
         and position is not None
@@ -184,15 +183,8 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
         add_quantity(em, node, scalar_kind)
     view = URIRef(f"{quantity.uri}.view-{suffix}")
     if view not in em.emitted_views:
-        emit_view(em, view)
-        if view_type is not None and (axis is None or quantity.type not in POSE_KINDS):
-            em.graph.add((view, RDF.type, view_type))
-        em.graph.add((view, MAP.superobject, super_node))
-        em.graph.add((view, MAP.subobject, view_target))
-        if view_subspace is not None:
-            em.graph.add((view, MAP.subspace, view_subspace))
-        if axis is not None:
-            em.graph.add((view, MAP.axis, MAP[axis]))
+        typed = view_type if axis is None or quantity.type not in POSE_KINDS else None
+        map_view(em, view, typed, super_node, view_target, view_subspace, axis)
     if component is not None:
         em.component_views.setdefault(component, view)
         return view
@@ -200,14 +192,14 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
 
 
 def emit_context_ref_node(
-    em: Emission, ref: ContextRef, owner: Any, suffix: str, scalar_t: Any = None
+    em: Emission, ref: ContextRef, owner: Any, suffix: str, scalar_kind: Any = None
 ) -> URIRef:
     """A context reference's node: its literal, its expression, a subspace view, or the quantity.
 
-    SCALAR_T types a literal when OWNER is no typed quantity, a motion for a threshold.
+    SCALAR_KIND types a literal when OWNER is no typed quantity, a motion for a threshold.
     """
     if isinstance(ref.bare, Measure):
-        kind = scalar_t if scalar_t is not None else owner.type
+        kind = scalar_kind if scalar_kind is not None else owner.type
         return emit_scalar_quantity(
             em,
             declared_uri(suffix, owner),
@@ -242,7 +234,7 @@ def emit_context_ref_node(
         return emit_context_ref_view_node(em, quantity, subspace, axis)
     value = quantity.value
     if isinstance(value, ReferenceValue) and not isinstance(op_tree(value.expr), QOpNode):
-        return emit_context_ref_node(em, value.source, owner, suffix, scalar_t)
+        return emit_context_ref_node(em, value.source, owner, suffix, scalar_kind)
     if quantity.type == ReferenceGeneratorType.Path:
         return URIRef(f"{quantity.uri}/reference")
     return URIRef(quantity.uri)
@@ -263,37 +255,46 @@ def vector_op(em: Emission, op_type: URIRef, inputs: list, out: URIRef) -> URIRe
     return out
 
 
-def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, owner: Any, world_qtys: dict):
+def leaf_gradient_term(em: Emission, node: Any, part: str, name: URIRef, owner: Any, world_quantities: dict):
+    """A leaf's gradient (or angular companion), None where the motion does not move it.
+
+    A world-quantity leaf's gradient is its axis as NAME; a spec scalar's is its derived view's
+    gradient, whose moment only a body-line distance has.
+    """
+    gradient = leaf_gradient(node, world_quantities)
+    if gradient is None:
+        return None
+    frame = owned_uri(em, gradient[0], owner)
+    quantity = node.quantity.resolved
+    if not isinstance(quantity, ContextQuantity):
+        if part == "moment":
+            return None
+        emit_direction_coordinate(em, name, frame, AXIS_VECTORS[str(node.axis)])
+        return name
+    derived = derived_scalar_spec(em, quantity)
+    target = derived_scalar_quantity(em, quantity, world_quantities)
+    if derived.view_form in ANGLE_VIEW_FORMS:
+        gradient_id = f"{alignment_id(target, derived)}-gradient"
+    else:
+        gradient_id = f"{scalar_id(target, derived.view_subspace, None)}-gradient"
+    plan = em.view_plans.get(derived)
+    is_body_line = isinstance(plan, GeometricDistancePlan) and plan.op_type == BODY_LINE_DISTANCE_OP
+    if part == "moment" and not is_body_line:
+        return None
+    term = owned_uri(em, gradient_id if part == "gradient" else f"{gradient_id}-moment", derived.motion)
+    emit_direction_coordinate(em, term, frame)
+    return term
+
+
+def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, owner: Any, world_quantities: dict):
     """NODE's gradient, or for PART `moment` its angular companion, emitted under STEM; None where
     the motion does not move NODE."""
     name = URIRef(f"{stem}-{part}-{path or 'root'}")
     if not isinstance(node, QOpNode):
-        moved = leaf_gradient(node, world_qtys)
-        if moved is None:
-            return None
-        frame = owned_uri(em, moved[0], owner)
-        quantity = node.quantity.resolved
-        if not isinstance(quantity, ContextQuantity):
-            if part == "moment":
-                return None
-            emit_direction_coordinate(em, name, frame, AXIS_VECTORS[str(node.axis)])
-            return name
-        derived = derived_scalar_spec(em, quantity)
-        target = derived_scalar_quantity(em, quantity, world_qtys)
-        if derived.view_form in ANGLE_VIEW_FORMS:
-            gradient_id = f"{alignment_id(target, derived)}-gradient"
-        else:
-            gradient_id = f"{scalar_id(target, derived.view_subspace, None)}-gradient"
-        plan = em.plans.get(derived)
-        body_line = isinstance(plan, GeometricDistancePlan) and plan.op_type == BODY_LINE_DISTANCE_OP
-        if part == "moment" and not body_line:
-            return None
-        term = owned_uri(em, gradient_id if part == "gradient" else f"{gradient_id}-moment", derived.motion)
-        emit_direction_coordinate(em, term, frame)
-        return term
+        return leaf_gradient_term(em, node, part, name, owner, world_quantities)
     operand_paths = [f"{path}-{index}" if path else str(index) for index in range(len(node.operands))]
     gradients = [
-        gradient_term(em, operand, part, stem, operand_path, owner, world_qtys)
+        gradient_term(em, operand, part, stem, operand_path, owner, world_quantities)
         for operand, operand_path in zip(node.operands, operand_paths)
     ]
     values = [
@@ -346,7 +347,7 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
     return vector_op(em, ALGO_EXT.Addition, [(ALGO_EXT["in"], term) for term in terms], name)
 
 
-def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: Any, world_qtys: dict) -> None:
+def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: Any, world_quantities: dict) -> None:
     """The unit gradient a controlled expression is driven along, and the norm it was divided by.
 
     An expression's gradient is the same arithmetic over its terms' gradients -- a sum's is the sum
@@ -358,14 +359,14 @@ def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: A
     """
     if stem in em.expression_plans:
         return
-    gradient = gradient_term(em, tree, "gradient", stem, "", owner, world_qtys)
+    gradient = gradient_term(em, tree, "gradient", stem, "", owner, world_quantities)
     if gradient is None:
         raise TextXSemanticError(
             f"'{owner.name}' controls an expression with no term the motion moves -- it is driven "
             "along its terms' gradient",
             **get_location(owner),
         )
-    moment = gradient_term(em, tree, "moment", stem, "", owner, world_qtys)
+    moment = gradient_term(em, tree, "moment", stem, "", owner, world_quantities)
     frame = next(em.graph.objects(gradient, GEOM_COORD["as-seen-by"]))
     norm = URIRef(f"{stem}-gradient-norm")
     add_quantity(em, norm, QuantityType.Dimensionless)

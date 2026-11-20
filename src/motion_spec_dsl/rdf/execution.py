@@ -50,27 +50,27 @@ def emit_ros_subscription(em: Emission, subscription: RosSubscriptionDecl) -> No
         em.graph.add((node, SOSA.hasFeatureOfInterest, URIRef(str(target.ref.uri))))
 
 
-def emit_ros_standing_pub(em: Emission, standing: Any) -> None:
+def emit_ros_standing_publisher(em: Emission, publisher: Any) -> None:
     """A topic published for the whole run at its rate, held by the execution context, not a motion."""
-    topic_uri = standing.topic.uri
+    topic_uri = publisher.topic.uri
     node = URIRef(topic_uri)
     em.graph.add((node, RDF.type, ROS.Topic))
-    em.graph.add((node, ROS["channel-name"], Literal(standing.topic.channel_name)))
-    em.graph.add((node, ROS["type-name"], Literal(standing.topic.type_name)))
-    for index, entry in enumerate(standing.entries):
+    em.graph.add((node, ROS["channel-name"], Literal(publisher.topic.channel_name)))
+    em.graph.add((node, ROS["type-name"], Literal(publisher.topic.type_name)))
+    for index, entry in enumerate(publisher.entries):
         row = URIRef(f"{topic_uri}.e{index}")
         em.graph.add((node, RDFS.member, row))
         em.graph.add((row, RDF.value, URIRef(entry.quantity.uri)))
         if entry.subject is not None:
             em.graph.add((row, SOSA.hasFeatureOfInterest, URIRef(entry.subject.uri)))
     rate = URIRef(f"{topic_uri}.rate")
-    emit_scalar_quantity(em, rate, float(standing.rate.value), NS_MM_QUDT_QTY["Frequency"], DSL_UNITS[standing.rate.unit].iri)
+    emit_scalar_quantity(em, rate, float(publisher.rate.value), NS_MM_QUDT_QTY["Frequency"], DSL_UNITS[publisher.rate.unit].iri)
     em.graph.add((node, SENSORS["update-rate"], rate))
-    for index, assignment in enumerate(standing.fields):
+    for index, assignment in enumerate(publisher.fields):
         row = URIRef(f"{topic_uri}.f{index}")
         em.graph.add((node, RDFS.member, row))
         em.graph.add((row, ROS["field-path"], Literal(assignment.field_path)))
-        em.graph.add((row, RDF.value, view_node(em, assignment, standing)))
+        em.graph.add((row, RDF.value, view_node(em, assignment, publisher)))
     for context in em.model.specs:
         if isinstance(context, ExecutionContext):
             em.graph.add((URIRef(context.uri), RDFS.member, node))
@@ -81,8 +81,8 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
     node = URIRef(context.uri)
     em.graph.add((node, RDF.type, EXEC.ExecutionContext))
     em.graph.add((node, RDF.type, SSN.Deployment))
-    simulation = context.platform.kind == "simulation"
-    em.graph.add((node, RDF.type, EXEC.Simulation if simulation else EXEC.RealWorld))
+    is_simulation = context.platform.kind == "simulation"
+    em.graph.add((node, RDF.type, EXEC.Simulation if is_simulation else EXEC.RealWorld))
     em.graph.add((node, EXEC["runs-scene"], URIRef(context.scene.uri)))
     timestep = URIRef(f"{context.uri}.timestep")
     emit_scalar_quantity(em, timestep, float(context.timestep), NS_MM_QUDT_QTY["Time"], DSL_UNITS[context.timestep_unit].iri)
@@ -96,7 +96,7 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         config = add_file_entity(em.graph, root, path)
         em.graph.add((node, PROV.wasDerivedFrom, config))
         em.config_resource = config
-    if simulation:
+    if is_simulation:
         simulator = context.namespace[context.platform.name.lower()]
         em.graph.add((simulator, RDF.type, SOSA.Platform))
         em.graph.add((simulator, SDO.name, Literal(context.platform.name)))
@@ -109,8 +109,8 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         while element is not None and getattr(element, "name", None):
             parts.append(element.name)
             element = getattr(element, "parent", None)
-        fqn = "-".join(reversed(parts[:2]))
-        device = URIRef(f"{context.uri}.{fqn}")
+        device_name = "-".join(reversed(parts[:2]))
+        device = URIRef(f"{context.uri}.{device_name}")
         em.graph.add((device, RDF.type, SSN.System))
         em.graph.add((device, SDO.model, Literal(binding.device)))
         em.graph.add((device, EXEC.realizes, URIRef(binding.target.uri)))

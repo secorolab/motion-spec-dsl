@@ -256,23 +256,23 @@ class MonitorEntry(NamedNamespaceObject):
         for block in states:
             for action in block.actions:
                 self.actions_by_kind.setdefault(action.kind, []).append((block, action))
-        first = {kind: pairs[0] for kind, pairs in self.actions_by_kind.items()}
+        first_action = {kind: pairs[0] for kind, pairs in self.actions_by_kind.items()}
         self.trigger = self.event = self.debounce = None
-        if "trigger" in first:
-            block, action = first["trigger"]
+        if "trigger" in first_action:
+            block, action = first_action["trigger"]
             self.trigger = (block.state, action.event)
             self.event = action.event
             self.debounce = block.sustain
         self.debounce_duration = None if self.debounce is None else float(self.debounce.value)
         self.debounce_unit = None if self.debounce is None else self.debounce.unit
-        self.flag = first["flag"][1].flag if "flag" in first else ""
-        self.fallback = first["hold"][1].fallback if "hold" in first else None
-        self.answer = first.get("result")
-        self.published = self.actions_by_kind.get("publish", [])
-        self.topic = self.published[0][1].topic if self.published else None
-        announcing = next((action for _block, action in self.published if action.events), None)
-        self.occurrence_topic = announcing.topic if announcing is not None else None
-        self.announced_events = announcing.events if announcing is not None else []
+        self.flag = first_action["flag"][1].flag if "flag" in first_action else ""
+        self.fallback = first_action["hold"][1].fallback if "hold" in first_action else None
+        self.result_action = first_action.get("result")
+        self.publish_actions = self.actions_by_kind.get("publish", [])
+        self.topic = self.publish_actions[0][1].topic if self.publish_actions else None
+        announcing_action = next((action for _block, action in self.publish_actions if action.events), None)
+        self.occurrence_topic = announcing_action.topic if announcing_action is not None else None
+        self.announced_events = announcing_action.events if announcing_action is not None else []
         if self.fallback is not None and self.trigger is None:
             raise ValueError(
                 f"monitor '{self.name}' holds a fallback motion but triggers no event -- the "
@@ -288,27 +288,27 @@ class MonitorEntry(NamedNamespaceObject):
         for kind in ("trigger", "hold", "flag", "result"):
             if len(self.actions_by_kind.get(kind, [])) > 1:
                 raise ValueError(f"monitor '{self.name}' authors more than one '{kind}' action")
-        announced = [action for _block, action in self.published if action.events]
-        if announced:
-            if any(action.assignments for _block, action in self.published):
+        announcing_actions = [action for _block, action in self.publish_actions if action.events]
+        if announcing_actions:
+            if any(action.assignments for _block, action in self.publish_actions):
                 raise ValueError(
                     f"monitor '{self.name}' publishes both events and authored fields -- an "
                     "announced event is the whole payload"
                 )
-            if len(announced) > 1:
+            if len(announcing_actions) > 1:
                 raise ValueError(
                     f"monitor '{self.name}' announces events in more than one state -- the "
                     "state block does not change what is sent"
                 )
-        if len({action.topic.uri for _block, action in self.published}) > 1:
+        if len({action.topic.uri for _block, action in self.publish_actions}) > 1:
             raise ValueError(
                 f"monitor '{self.name}' publishes to more than one topic -- every state of a "
                 "monitor publishes the same channel"
             )
-        published_states = [block.state for block, _action in self.published]
-        if not announced and len(set(published_states)) < len(published_states):
+        published_states = [block.state for block, _action in self.publish_actions]
+        if not announcing_actions and len(set(published_states)) < len(published_states):
             raise ValueError(f"monitor '{self.name}' authors more than one 'publish' in one state")
-        if not announced and "violated" in published_states and "satisfied" not in published_states:
+        if not announcing_actions and "violated" in published_states and "satisfied" not in published_states:
             raise ValueError(
                 f"monitor '{self.name}' publishes when violated only -- the violated publish "
                 "is the otherwise of a satisfied one, so author the satisfied publish too"
@@ -361,9 +361,9 @@ class ControllerEntry(NamedNamespaceObject):
         ]
         if len(solvers) == 1:
             return solvers[0]
-        forwarding = controller.type == ControllerType.FeedForward
+        is_forwarding = controller.type == ControllerType.FeedForward
         candidates = [
-            solver for solver in solvers if isinstance(solver, CommandForwardingSolver) == forwarding
+            solver for solver in solvers if isinstance(solver, CommandForwardingSolver) == is_forwarding
         ]
         return candidates[0] if len(candidates) == 1 else None
 
@@ -373,12 +373,12 @@ class ControllerEntry(NamedNamespaceObject):
         controller = self.resolved
         constraint = controller.params.constraint.constraint
         quantity = constraint.world_quantity
-        selected = constraint.view.subspace
+        selected_subspace = constraint.view.subspace
         axis = constraint.view.axis
         view_subspace = constraint.view_subspace
         command_type = (
             controller.command_type
-            or infer_command_type(selected)
+            or infer_command_type(selected_subspace)
             or infer_command_type(view_subspace)
         )
         solver = controller.runs_on
@@ -404,25 +404,25 @@ class ControllerEntry(NamedNamespaceObject):
             command_type = (
                 QuantityType.Torque if view_subspace in ANGULAR_SUBSPACES else QuantityType.Force
             )
-        force_command = command_type == QuantityType.Force or view_subspace == "force"
-        joint_quantity = quantity is not None and quantity.type in JOINT_SCALAR_TYPES
-        posture_torque = command_type == QuantityType.Torque and joint_quantity
-        moment_command = command_type == QuantityType.Torque and (
+        is_force_command = command_type == QuantityType.Force or view_subspace == "force"
+        is_joint_quantity = quantity is not None and quantity.type in JOINT_SCALAR_TYPES
+        is_posture_torque_command = command_type == QuantityType.Torque and is_joint_quantity
+        is_moment_command = command_type == QuantityType.Torque and (
             view_subspace in ("alignment", "incident-angle", "plane-angle")
-            or (quantity is not None and not joint_quantity)
+            or (quantity is not None and not is_joint_quantity)
         )
         controlled_axes: tuple[tuple[str, str], ...] = ()
-        if not (force_command or posture_torque):
+        if not (is_force_command or is_posture_torque_command):
             if (
                 quantity is not None
                 and quantity.type == WorldQuantityType.Pose
-                and selected is None
+                and selected_subspace is None
                 and isinstance(constraint.expr, EqualityConstraint)
             ):
                 controlled_axes = POSE_AXES
-            elif selected in {SubSpace.Position, SubSpace.LinVel}:
+            elif selected_subspace in {SubSpace.Position, SubSpace.LinVel}:
                 controlled_axes = (("linear", axis),) if axis is not None else LINEAR_AXES
-            elif selected in {SubSpace.Orientation, SubSpace.AngVel}:
+            elif selected_subspace in {SubSpace.Orientation, SubSpace.AngVel}:
                 controlled_axes = (("angular", axis),) if axis is not None else ANGULAR_AXES
             elif view_subspace == "alignment":
                 controlled_axes = ANGULAR_AXES
@@ -436,7 +436,7 @@ class ControllerEntry(NamedNamespaceObject):
                         controlled_axes = tuple(
                             ("angular", name) for index, name in enumerate("xyz") if index != free
                         )
-            elif view_subspace == "distance" and selected is None:
+            elif view_subspace == "distance" and selected_subspace is None:
                 controlled_axes = (("linear", "distance"),)
         return ControllerCommandRecord(
             controller=controller,
@@ -446,9 +446,9 @@ class ControllerEntry(NamedNamespaceObject):
             axis=str(axis) if axis is not None else None,
             command_type=command_type,
             controlled_axes=controlled_axes,
-            is_force_command=force_command,
-            is_posture_torque_command=posture_torque,
-            is_moment_command=moment_command,
+            is_force_command=is_force_command,
+            is_posture_torque_command=is_posture_torque_command,
+            is_moment_command=is_moment_command,
         )
 
 
@@ -679,8 +679,8 @@ def scoped_contexts(
         for ctx in spec.context
     ]
     own = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in motion.context]
-    handled = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in handler.context]
-    return shared, own, handled
+    handler_contexts = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in handler.context]
+    return shared, own, handler_contexts
 
 
 def motion_context_quantities(
@@ -688,11 +688,11 @@ def motion_context_quantities(
 ) -> dict[str, ContextQuantity]:
     """Every context quantity in scope for a motion, given its `scoped_contexts` and enabled
     constraints; its own declarations win."""
-    shared, own, handled = contexts
+    shared, own, handler_contexts = contexts
     own_declared = [item for ctx in own if ctx.name != "world" for item in ctx.declaration]
     candidates = [item.resolved for ctx in shared if ctx.name != "world" for item in ctx.declaration]
     candidates += own_declared
-    candidates += [item for ctx in handled if ctx.name == "spec" for item in ctx.declaration]
+    candidates += [item for ctx in handler_contexts if ctx.name == "spec" for item in ctx.declaration]
     refs = [ref for constraint in constraints for ref in expr_refs(constraint.expr)]
     for solver in handler.solvers:
         solver = solver.resolved
@@ -714,6 +714,19 @@ def motion_context_quantities(
     return quantities
 
 
+def context_value_views(context_quantities: dict[str, ContextQuantity]) -> list:
+    """The world views context values read: a snapshot's source, a profile's measured velocity, an admittance's force."""
+    views = []
+    for quantity in context_quantities.values():
+        if isinstance(quantity.value, SnapshotValue):
+            views.append(quantity.value.source)
+        elif isinstance(quantity.value, ProfileSpec):
+            views.append(quantity.value.measured_velocity)
+        elif isinstance(quantity.value, AdmittanceSpec):
+            views.append(quantity.value.force)
+    return views
+
+
 def motion_world_quantities(
     contexts: tuple[list, list, list],
     constraints: list[ConstraintSpecification],
@@ -722,32 +735,23 @@ def motion_world_quantities(
 ) -> dict[str, WorldQuantity]:
     """Every world quantity in scope for a motion, given its `scoped_contexts` and enabled
     constraints; its own declarations win."""
-    shared, own, handled = contexts
+    shared, own, handler_contexts = contexts
     views = [constraint.view for constraint in constraints]
-    for quantity in context_quantities.values():
-        if isinstance(quantity.value, SnapshotValue):
-            views.append(quantity.value.source)
-        elif isinstance(quantity.value, ProfileSpec):
-            views.append(quantity.value.measured_velocity)
-        elif isinstance(quantity.value, AdmittanceSpec):
-            views.append(quantity.value.force)
-    for controller in handler.controllers:
-        views.append(controller.resolved.params.measured_derivative)
+    views += context_value_views(context_quantities)
+    views += [controller.resolved.params.measured_derivative for controller in handler.controllers]
     own_declared = [item for ctx in own if ctx.name == "world" for item in ctx.declaration]
     candidates = [item for ctx in shared if ctx.name == "world" for item in ctx.declaration]
     candidates += own_declared
-    candidates += [item for ctx in handled if ctx.name == "world" for item in ctx.declaration]
+    candidates += [item for ctx in handler_contexts if ctx.name == "world" for item in ctx.declaration]
     for view in views:
         if view is None:
             continue
         candidates.append(view.quantity)
         if view.binary is not None:
             candidates.extend((view.binary.left, view.binary.right))
-    qtys: dict[str, WorldQuantity] = {}
+    quantities: dict[str, WorldQuantity] = {}
     for item in candidates:
         if isinstance(item, WorldQuantity):
-            qtys.setdefault(item.resolved.name, item.resolved)
-    for item in own_declared:
-        if isinstance(item, WorldQuantity):
-            qtys[item.resolved.name] = item.resolved
-    return qtys
+            quantities.setdefault(item.resolved.name, item.resolved)
+    quantities.update({item.resolved.name: item.resolved for item in own_declared if isinstance(item, WorldQuantity)})
+    return quantities

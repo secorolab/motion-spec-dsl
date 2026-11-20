@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from rdflib import Graph
 from rdflib.namespace import RDF
 from scene_dsl.classes.geom import Frame
 from scene_dsl.classes.ktree import KinematicTreeTemplate
@@ -16,7 +17,7 @@ from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.scoping import SceneRefProvider
 from motion_spec_dsl.langs import motion_spec_metamodel
-from motion_spec_dsl.rdf.dataset import build_dataset
+from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
 from motion_spec_dsl.vocab import GEOM_PATH
 
 GRAMMAR = Path(__file__).parents[1] / "src/motion_spec_dsl/grammars/model.tx"
@@ -130,6 +131,6 @@ constraint-handler (ns=app) handler-away {
 }
 """
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    graph = build_dataset(model)[0].default_graph
+    graph = create_motion_spec_model_graph(model, Graph())
 
     assert len(set(graph.subjects(RDF.type, GEOM_PATH.LinearPath))) == 2

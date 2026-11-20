@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
+from rdflib import Graph
 from rdflib.namespace import RDF
 from support import (
     BASE,
@@ -21,7 +22,7 @@ from support import (
 from textx.exceptions import TextXError
 
 from motion_spec_dsl.langs import motion_spec_metamodel
-from motion_spec_dsl.rdf.dataset import build_dataset
+from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
 from motion_spec_dsl.vocab import AGN, EST, QUDT_SCHEMA
 
 PICK = MODELS / "01_pick_and_place" / "pick_and_place.robmot"
@@ -206,7 +207,7 @@ def test_an_invalid_model_is_rejected(model, edits, message) -> None:
         assert old in source, old
         source = source.replace(old, new, 1)
     with pytest.raises((TextXError, ValueError), match=message):
-        build_dataset(motion_spec_metamodel().model_from_str(source, file_name=str(model)))
+        create_motion_spec_model_graph(motion_spec_metamodel().model_from_str(source, file_name=str(model)), Graph())
 
 
 def test_an_estimated_wrench_names_its_observer() -> None:
@@ -215,7 +216,7 @@ def test_an_estimated_wrench_names_its_observer() -> None:
         TWIST, TWIST + ESTIMATED % ",\n            re-tare-on:     { <aas.E_HOME_SETTLED> }", 1
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    graph = build_dataset(model)[0].default_graph
+    graph = create_motion_spec_model_graph(model, Graph())
     wrench = next(s for s in graph.subjects() if str(s).endswith("/world/press-wrench"))
     observer = graph.value(wrench, EST["estimated-by"])
 

@@ -114,9 +114,9 @@ def constraint_kind(constraint: ConstraintSpecification) -> Any:
         return scalar_type(quantity.resolved, subspace, axis)
     if isinstance(quantity, ContextQuantity):
         quantity = quantity.resolved
-        selected = str(view.subspace) if view.subspace is not None else None
-        kind = context_subspace_kind(quantity, selected, axis)
-        return kind if kind is not None and selected is not None else quantity.type
+        selected_subspace = str(view.subspace) if view.subspace is not None else None
+        kind = context_subspace_kind(quantity, selected_subspace, axis)
+        return kind if kind is not None and selected_subspace is not None else quantity.type
     return infer(op_tree(view.expr))
 
 
@@ -177,10 +177,10 @@ def leaf_gradient(leaf, world_quantities: dict) -> tuple[str, str] | None:
             return None
         derived = derived_view_constraint(quantity)
         form = derived.view_form
-        directed = form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn) or (
+        has_direction = form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn) or (
             form in ANGLE_VIEW_FORMS and not derived.alignment_is_pointwise
         )
-        carrier = constraint_carrier(derived, world_quantities) if directed else None
+        carrier = constraint_carrier(derived, world_quantities) if has_direction else None
         if carrier is None:
             raise ValueError(f"'{quantity.name}' is a scalar whose view publishes no direction")
         frame = geo_prop(carrier.props, "wrt")
@@ -281,6 +281,18 @@ def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: d
     return WorldQuantity(motion, WorldQuantityType.Pose, stem, origin.props)
 
 
+def compared_world_pose(quantity: ContextQuantity, constraints: list, world_quantities: dict) -> WorldQuantity | None:
+    """The carrier of the first equality constraint holding a world pose to QUANTITY, if any."""
+    for constraint in constraints:
+        reference = constraint.expr.reference if isinstance(constraint.expr, EqualityConstraint) else None
+        if reference is None or reference.quantity is None or reference.quantity.name != quantity.name:
+            continue
+        target = constraint_carrier(constraint, world_quantities)
+        if target is not None:
+            return target
+    return None
+
+
 def pose_frame_source(
     quantity: ContextQuantity, constraints: list, world_quantities: dict
 ) -> tuple[tuple[str, str, str], WorldQuantity | ContextQuantity] | None:
@@ -300,17 +312,14 @@ def pose_frame_source(
     relative = value.orientation.relative
     if relative is not None and relative.base.quantity is not None:
         sources.append(relative.base.quantity)
-    for ref in (value.position.ref, value.orientation.ref):
-        if ref is not None and ref.quantity is not None:
-            sources.append(ref.quantity)
-    for constraint in constraints:
-        reference = constraint.expr.reference if isinstance(constraint.expr, EqualityConstraint) else None
-        if reference is None or reference.quantity is None or reference.quantity.name != quantity.name:
-            continue
-        target = constraint_carrier(constraint, world_quantities)
-        if target is not None:
-            sources.append(target)
-            break
+    sources += [
+        ref.quantity
+        for ref in (value.position.ref, value.orientation.ref)
+        if ref is not None and ref.quantity is not None
+    ]
+    compared = compared_world_pose(quantity, constraints, world_quantities)
+    if compared is not None:
+        sources.append(compared)
     for source in sources:
         names = pose_frame_names(source)
         if names is not None:

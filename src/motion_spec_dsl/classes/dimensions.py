@@ -62,7 +62,7 @@ VECTOR_PRIORITY = (
     QuantityType.Mass,
 )
 VECTOR_QUANTITY_TYPE: dict[tuple[int, ...], QuantityType] = {
-    DIMENSION_VECTOR[qty_type]: qty_type for qty_type in VECTOR_PRIORITY
+    DIMENSION_VECTOR[quantity_type]: quantity_type for quantity_type in VECTOR_PRIORITY
 }
 
 GEOMETRY_TYPES = {QuantityType.Position, QuantityType.Pose, QuantityType.Orientation}
@@ -126,7 +126,7 @@ def selected_subspace_type(subspace, axis, leaf, whole_label: str) -> QuantityTy
     return SUBSPACE_TYPE[subspace]
 
 
-def resolve_leaf(leaf) -> QuantityType:
+def leaf_type(leaf) -> QuantityType:
     """The kind of an expression leaf: a measure's unit, or a quantity's view or declared type."""
     bare = leaf.bare if isinstance(leaf, (QuantityLeaf, ContextRef)) else None
     if bare is not None:
@@ -143,46 +143,50 @@ def resolve_leaf(leaf) -> QuantityType:
         return selected_subspace_type(subspace, axis, leaf, str(quantity.type))
     if not isinstance(quantity, ContextQuantity):
         raise DimensionError("expression leaf resolves to no quantity", leaf)
-    quantity = quantity.resolved
-    qty_type = quantity.type
-    if isinstance(qty_type, ReferenceGeneratorType):
+    return context_leaf_type(leaf, quantity.resolved, subspace, axis)
+
+
+def context_leaf_type(leaf, quantity, subspace, axis) -> QuantityType:
+    """The kind of a leaf reading a context QUANTITY: an axis component, a pose part, a subspace, or its type."""
+    quantity_type = quantity.type
+    if isinstance(quantity_type, ReferenceGeneratorType):
         raise DimensionError(
-            f"'{quantity.name}' is a {qty_type} reference generator -- "
+            f"'{quantity.name}' is a {quantity_type} reference generator -- "
             "an expression combines quantities",
             leaf,
         )
     if subspace is None and axis is not None:
-        if qty_type not in VECTOR_COMPONENT_TYPE:
-            raise DimensionError(f"a {qty_type} has no axis components", leaf)
-        return VECTOR_COMPONENT_TYPE[qty_type]
-    if qty_type == QuantityType.Pose:
+        if quantity_type not in VECTOR_COMPONENT_TYPE:
+            raise DimensionError(f"a {quantity_type} has no axis components", leaf)
+        return VECTOR_COMPONENT_TYPE[quantity_type]
+    if quantity_type == QuantityType.Pose:
         return pose_subspace_type(subspace, axis, leaf)
-    if qty_type in UNSUPPORTED_CONTEXT_TYPES:
-        return selected_subspace_type(subspace, axis, leaf, str(qty_type))
+    if quantity_type in UNSUPPORTED_CONTEXT_TYPES:
+        return selected_subspace_type(subspace, axis, leaf, str(quantity_type))
     if subspace is not None:
-        raise DimensionError(f"a {qty_type} has no '{subspace}' subspace", leaf)
-    return qty_type
+        raise DimensionError(f"a {quantity_type} has no '{subspace}' subspace", leaf)
+    return quantity_type
 
 
 def infer(expr) -> QuantityType:
     """The kind an expression, op tree or leaf evaluates to under the typing rules."""
     node = op_tree(expr)
     if not isinstance(node, QOpNode):
-        return resolve_leaf(node)
+        return leaf_type(node)
     operand_types = [infer(operand) for operand in node.operands]
     first = operand_types[0]
     if node.op in ("add", "subtract"):
-        geometry = any(qty_type in GEOMETRY_TYPES for qty_type in operand_types)
+        is_geometry = any(quantity_type in GEOMETRY_TYPES for quantity_type in operand_types)
         first_vector = DIMENSION_VECTOR.get(first)
         for other in operand_types[1:]:
-            same = other == first if geometry else DIMENSION_VECTOR[other] == first_vector
-            if not same:
+            is_same_kind = other == first if is_geometry else DIMENSION_VECTOR[other] == first_vector
+            if not is_same_kind:
                 raise DimensionError(
                     f"'{first}' and '{other}' cannot be added or subtracted -- "
                     "they are different kinds of quantity",
                     node,
                 )
-        return first if geometry else VECTOR_QUANTITY_TYPE[DIMENSION_VECTOR[first]]
+        return first if is_geometry else VECTOR_QUANTITY_TYPE[DIMENSION_VECTOR[first]]
     divisor = node.operands[-1]
     if (
         node.op == "divide"
@@ -191,14 +195,14 @@ def infer(expr) -> QuantityType:
         and divisor.bare.value == 0.0
     ):
         raise DimensionError("division by zero", node)
-    for qty_type in operand_types:
-        if qty_type in GEOMETRY_TYPES:
+    for quantity_type in operand_types:
+        if quantity_type in GEOMETRY_TYPES:
             raise DimensionError(
-                f"'{qty_type}' is a geometry kind -- multiply and divide need a scalar "
+                f"'{quantity_type}' is a geometry kind -- multiply and divide need a scalar "
                 "subspace axis on each operand",
                 node,
             )
-    vectors = [DIMENSION_VECTOR[qty_type] for qty_type in operand_types]
+    vectors = [DIMENSION_VECTOR[quantity_type] for quantity_type in operand_types]
     if node.op == "multiply":
         vector = tuple(sum(exponents) for exponents in zip(*vectors))
     else:

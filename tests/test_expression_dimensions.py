@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
+from rdflib import Graph
 from rdflib.namespace import RDF
 from support import BASE, BASE_TEXT, SNAPSHOT, SPEC, TWIST, UNTIL
 
 from motion_spec_dsl.langs import motion_spec_metamodel
-from motion_spec_dsl.rdf.dataset import build_dataset
+from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
 from motion_spec_dsl.vocab import ALGO_EXT, QUDT_QKIND, QUDT_SCHEMA
 
 
@@ -22,7 +23,7 @@ def test_precedence_nests_a_product_inside_a_difference_with_an_inferred_force()
         1,
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    graph = build_dataset(model)[0].default_graph
+    graph = create_motion_spec_model_graph(model, Graph())
 
     [subtraction] = graph.subjects(RDF.type, ALGO_EXT.Subtraction)
     [multiplication] = graph.subjects(RDF.type, ALGO_EXT.Multiplication)
@@ -42,7 +43,7 @@ def test_a_minus_offset_names_the_operand_it_takes_away() -> None:
         1,
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    graph = build_dataset(model)[0].default_graph
+    graph = create_motion_spec_model_graph(model, Graph())
 
     [subtraction] = graph.subjects(RDF.type, ALGO_EXT.Subtraction)
     assert str(graph.value(subtraction, ALGO_EXT.subtrahend)).endswith("/lift")
@@ -69,4 +70,4 @@ def test_a_product_of_measured_views_is_accepted_where_only_a_monitor_reads_it()
         )
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    build_dataset(model)
+    create_motion_spec_model_graph(model, Graph())

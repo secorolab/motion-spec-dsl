@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import cached_property
 from typing import Any, TypeVar
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
@@ -53,14 +54,14 @@ class WorldQuantity(NamedNamespaceObject):
         if self.type != WorldQuantityType.Wrench:
             return
         ft_sensor = geo_prop_value(props, "ft-sensor")
-        estimated = geo_prop_value(props, "estimated-from") is not None
-        if ft_sensor is not None and estimated:
+        is_estimated = geo_prop_value(props, "estimated-from") is not None
+        if ft_sensor is not None and is_estimated:
             raise ValueError(
                 f"wrench '{self.name}' names both ft-sensor and estimated-from -- a wrench is "
                 "measured or estimated, not both"
             )
         # no implicit tare at startup
-        if (ft_sensor is not None or estimated) and not geo_prop_events(props, "re-tare-on"):
+        if (ft_sensor is not None or is_estimated) and not geo_prop_events(props, "re-tare-on"):
             raise ValueError(
                 f"wrench '{self.name}' names no re-tare-on events -- name the run-start event "
                 "to tare once at startup"
@@ -189,21 +190,31 @@ class ContextQuantity(NamedNamespaceObject):
         if isinstance(value, PoseCoordinate):
             orientation = value.orientation
             relative = orientation.relative
-            literal = []
+            literal_components = []
             if orientation.quat is not None:
-                literal.append(orientation.quat.xyzw)
+                literal_components.append(orientation.quat.xyzw)
             if orientation.euler is not None and len(set(orientation.euler.axes)) != 3:
-                literal.append(orientation.euler.angles)
+                literal_components.append(orientation.euler.angles)
             for cosine in (orientation.direction_cosine, relative.direction_cosine if relative else None):
                 if cosine is not None:
-                    literal += [cosine.x_axis, cosine.y_axis, cosine.z_axis]
+                    literal_components += [cosine.x_axis, cosine.y_axis, cosine.z_axis]
             if relative is not None and relative.direction_cosine is None:
-                literal.append(relative.quat.xyzw if relative.quat is not None else relative.euler.angles)
-            if any(element.ref is not None for coords in literal for element in coords.values):
+                literal_components.append(relative.quat.xyzw if relative.quat is not None else relative.euler.angles)
+            if any(element.ref is not None for coords in literal_components for element in coords.values):
                 raise ValueError(
                     f"orientation of '{self.name}' has symbolic components -- the backend "
                     "composes literal rotations"
                 )
+
+    @cached_property
+    def frame_owner(self) -> ContextQuantity | WorldQuantity:
+        """The object whose props state this value's frames: itself, or the world quantity a
+        snapshot or reference without props of its own reads."""
+        if self.props is None and isinstance(self.value, (SnapshotValue, ReferenceValue)):
+            source = self.value.source.quantity
+            if isinstance(source, WorldQuantity):
+                return source
+        return self
 
 
 class ContextQuantityAlias(ContextQuantity):
