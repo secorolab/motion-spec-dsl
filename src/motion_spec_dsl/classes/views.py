@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from textx import get_location
+from textx.exceptions import TextXSemanticError
+
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
     ConstraintSpecification,
@@ -22,6 +25,7 @@ from motion_spec_dsl.classes.context import (
     JOINT_SCALAR_TYPES,
     NORM_SCALAR_TYPES,
     POSE_SUBSPACE_SCALAR_TYPES,
+    ContextDeclarationType,
     ContextQuantity,
     ContextRef,
     DerivedScalarValue,
@@ -41,6 +45,8 @@ from motion_spec_dsl.classes.context import (
     pose_frame_names,
     quantity_axis_frame,
     scalar_type,
+    seen_by_frame,
+    stated_pose_frames,
 )
 from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer
 from motion_spec_dsl.classes.path import PathValue
@@ -58,7 +64,7 @@ POSE_PART_KINDS = {
 POSE_KINDS = {QuantityType.Pose, ReferenceGeneratorType.Path}
 LINEAR_PARTS = {"position", "linvel", "linacc", "force"}
 ANGULAR_PARTS = {"orientation", "angvel", "angacc", "torque"}
-COMPOSITE_PART_KINDS = {
+COMPOSITE_PART_KINDS: dict[tuple[ContextDeclarationType, str], QuantityType] = {
     (QuantityType.VelocityTwist, "linvel"): QuantityType.LinearVelocity,
     (QuantityType.VelocityTwist, "angvel"): QuantityType.AngularVelocity,
     (QuantityType.AccelerationTwist, "linacc"): QuantityType.LinearAcceleration,
@@ -114,22 +120,23 @@ def constraint_kind(constraint: ConstraintSpecification) -> Any:
     return infer(op_tree(view.expr))
 
 
-def resolve_world_quantity(ref, world_quantities: dict[str, WorldQuantity]) -> WorldQuantity | None:
+def resolve_world_quantity(
+    ref: WorldQuantity | ContextQuantity, world_quantities: dict[str, WorldQuantity]
+) -> WorldQuantity | None:
     """REF itself when it is a world quantity, else the one in scope by its name."""
     if isinstance(ref, WorldQuantity):
         return ref
     return world_quantities.get(ref.name)
 
 
-def distance_operand(ref, world_quantities: dict) -> WorldQuantity | ContextQuantity | None:
+def distance_operand(
+    ref: WorldQuantity | ContextQuantity, world_quantities: dict
+) -> WorldQuantity | ContextQuantity:
     """A distance endpoint: a world pose, or a context pose such as a snapshot, compared by value."""
-    quantity = resolve_world_quantity(ref, world_quantities)
-    if quantity is not None:
-        return quantity
-    return ref if isinstance(ref, ContextQuantity) else None
+    return resolve_world_quantity(ref, world_quantities) or ref
 
 
-def existing_world_pose(world_quantities: dict, of_frame, wrt_frame) -> WorldQuantity | None:
+def existing_world_pose(world_quantities: dict, of_frame: str, wrt_frame: str) -> WorldQuantity | None:
     """The declared world pose of OF_FRAME wrt WRT_FRAME, or None.
 
     A view reads an already-computed pose: relating two frames is the world model's work.
@@ -158,7 +165,8 @@ def leaf_gradient(leaf, world_quantities: dict) -> tuple[str, str] | None:
     A world quantity's component moves along its own axis, in the frame it is seen in; a derived
     scalar along the gradient its view publishes, in the frame its carrier is stated against. A
     constant, a snapshot or a configured value has no gradient. Raises ValueError for a moved leaf
-    with no direction to state: a whole subspace, a joint, or a scalar whose view publishes none.
+    with no direction to state: a whole subspace, a joint, or a scalar whose view publishes none;
+    TextXSemanticError for one whose quantity states no frame to move in.
     """
     if isinstance(leaf, (QuantityLeaf, ContextRef)) and leaf.bare is not None:
         return None
@@ -172,25 +180,32 @@ def leaf_gradient(leaf, world_quantities: dict) -> tuple[str, str] | None:
         directed = form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn) or (
             form in ANGLE_VIEW_FORMS and not derived.alignment_is_pointwise
         )
-        carrier = constraint_carrier(derived, world_quantities)
-        if not directed or carrier is None:
+        carrier = constraint_carrier(derived, world_quantities) if directed else None
+        if carrier is None:
             raise ValueError(f"'{quantity.name}' is a scalar whose view publishes no direction")
+        frame = geo_prop(carrier.props, "wrt")
         half = "angular" if form in ANGLE_VIEW_FORMS else "linear"
-        return geo_prop(carrier.props, "wrt"), half
-    quantity = resolve_world_quantity(quantity, world_quantities)
-    if quantity.type in JOINT_SCALAR_TYPES:
-        raise ValueError(f"'{quantity.name}' is a joint, which moves in no Cartesian direction")
-    subspace = str(leaf.subspace) if leaf.subspace is not None else None
-    if leaf.axis is None or subspace not in LINEAR_PARTS | ANGULAR_PARTS:
-        raise ValueError(f"'{quantity.name}' names a whole subspace; select one axis of it")
-    return quantity_axis_frame(quantity), "linear" if subspace in LINEAR_PARTS else "angular"
+    else:
+        if quantity.type in JOINT_SCALAR_TYPES:
+            raise ValueError(f"'{quantity.name}' is a joint, which moves in no Cartesian direction")
+        subspace = str(leaf.subspace) if leaf.subspace is not None else None
+        if leaf.axis is None or subspace not in LINEAR_PARTS | ANGULAR_PARTS:
+            raise ValueError(f"'{quantity.name}' names a whole subspace; select one axis of it")
+        frame = quantity_axis_frame(quantity)
+        half = "linear" if subspace in LINEAR_PARTS else "angular"
+    if frame is None:
+        raise TextXSemanticError(
+            f"'{quantity.name}' states no frame it moves in -- a controlled expression's gradient "
+            "is one vector in one frame",
+            **get_location(leaf),
+        )
+    return frame, half
 
 
 def constraint_carrier(constraint: ConstraintSpecification, world_quantities: dict) -> WorldQuantity | None:
     """The world quantity a constraint acts on: the view's own, or the pose a binary view is stated as.
 
-    A binary view's carrier is a pose named after its motion and constraint, in the frames its
-    error and command resolve in; None for a clock, or an operand nothing in scope declares.
+    None for a clock, or an operand nothing in scope declares.
     """
     view = constraint.view
     if view.elapsed is not None:
@@ -198,12 +213,24 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
     form = constraint.view_form
     if form is None or form == ViewForm.Norm:
         return resolve_world_quantity(view.quantity, world_quantities) if view.quantity is not None else None
-    binary = view.binary
+    return binary_view_carrier(constraint, world_quantities)
+
+
+def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: dict) -> WorldQuantity:
+    """The pose a binary view is stated as: named after its motion and constraint, in the frames
+    its error and command resolve in.
+
+    Raises:
+        TextXSemanticError: when an angle or a distance from a primitive reads a world pose
+            nothing in scope declares
+    """
+    form = constraint.view_form
+    binary = constraint.view.binary
     motion = constraint.motion
     if form == ViewForm.DistanceBetween:
         start = distance_operand(binary.left, world_quantities)
         end = distance_operand(binary.right, world_quantities)
-        start_frame, end_frame = pose_frame_names(start)[0], pose_frame_names(end)[0]
+        start_frame, end_frame = stated_pose_frames(start)[0], stated_pose_frames(end)[0]
         pairs = [
             GeoPropPair(None, GeometricPropKey.Of, frame=end_frame),
             GeoPropPair(None, GeometricPropKey.Wrt, frame=start_frame),
@@ -218,8 +245,15 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
         ):
             operand = ref.resolved
             direction = operand.direction.resolved if is_plane else operand
-            frames.append(geo_prop(direction.props, "as-seen-by") or geo_prop(direction.props, "wrt"))
-        return existing_world_pose(world_quantities, frames[0], frames[1])
+            frames.append(seen_by_frame(direction))
+        pose = existing_world_pose(world_quantities, frames[0], frames[1])
+        if pose is None:
+            raise TextXSemanticError(
+                f"'{constraint.name}' relates directions seen by '{frames[0]}' and '{frames[1]}' -- "
+                "no world pose of the one wrt the other is declared, and the angle reads it at runtime",
+                **get_location(binary),
+            )
+        return pose
     table = GEOMETRIC_DISTANCE_OPS if form == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
     op_type = table[(geometric_operand_kind(binary.left), geometric_operand_kind(binary.right))]
     stem = f"geo-distance-{motion.name}-{constraint.name}"
@@ -233,15 +267,23 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
         ]
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, GeometricProps(None, pairs))
     point = distance_operand(binary.left, world_quantities)
-    point_wrt = pose_frame_names(point)[1]
+    point_wrt = stated_pose_frames(point)[1]
     primitive_frame = str(primitive.of.uri)
     if op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt:
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, point.props)
     origin = existing_world_pose(world_quantities, primitive_frame, point_wrt)
-    return WorldQuantity(motion, WorldQuantityType.Pose, stem, origin.props) if origin is not None else None
+    if origin is None:
+        raise TextXSemanticError(
+            f"'{constraint.name}' measures from '{primitive.name}' -- no world pose of "
+            f"'{primitive_frame}' wrt '{point_wrt}' is declared, and the operator reads it at runtime",
+            **get_location(binary),
+        )
+    return WorldQuantity(motion, WorldQuantityType.Pose, stem, origin.props)
 
 
-def pose_frame_source(quantity: ContextQuantity, constraints: list, world_quantities: dict):
+def pose_frame_source(
+    quantity: ContextQuantity, constraints: list, world_quantities: dict
+) -> tuple[tuple[str, str, str], WorldQuantity | ContextQuantity] | None:
     """The (of, wrt, as-seen-by) names a literal pose stating none takes, and the quantity naming them.
 
     In this order: a path it ends, its relative base, a component reference, or the world pose an

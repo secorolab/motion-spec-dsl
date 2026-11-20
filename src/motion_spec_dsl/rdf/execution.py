@@ -9,19 +9,18 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from rdf_utils.models.prov import add_file_entity
+from rdf_utils.models.prov import add_file_entity, resolve_location
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdflib.namespace import PROV, RDF, RDFS, SDO, SSN
 from rdflib.term import Literal, URIRef
-from textx import get_model
+from textx import get_location
 
 from motion_spec_dsl.classes.motion_spec import ExecutionContext
 from motion_spec_dsl.classes.ros import RosActionServerDecl, RosSubscriptionDecl
 from motion_spec_dsl.classes.units import DSL_UNITS
 from motion_spec_dsl.rdf.emission import Emission, emit_scalar_quantity
 from motion_spec_dsl.rdf.geometry import view_node
-from motion_spec_dsl.rdf.model import ROS
-from motion_spec_dsl.vocab import EXEC, GEOM_REL, SENSORS, SOSA
+from motion_spec_dsl.vocab import EXEC, GEOM_REL, ROS, SENSORS, SOSA
 
 
 def emit_ros_action_server(em: Emission, server: RosActionServerDecl) -> None:
@@ -92,8 +91,8 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         path = Path(context.config).expanduser()
         root = None
         if not path.is_absolute():
-            declared_in = add_file_entity(em.graph, None, get_model(context)._tx_filename)
-            root = em.graph.value(declared_in, PROV.atLocation)
+            declared_in = add_file_entity(em.graph, None, get_location(context)["filename"])
+            root = resolve_location(em.graph, declared_in)
         config = add_file_entity(em.graph, root, path)
         em.graph.add((node, PROV.wasDerivedFrom, config))
         em.config_resource = config

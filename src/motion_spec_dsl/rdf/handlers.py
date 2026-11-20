@@ -38,6 +38,7 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityType,
     geo_prop,
     op_tree,
+    seen_by_frame,
 )
 from motion_spec_dsl.classes.motion_spec import (
     ConstraintSection,
@@ -66,7 +67,6 @@ from motion_spec_dsl.rdf.geometry import (
     emit_wrench_coordinate,
     emit_zero_position_coordinate,
 )
-from motion_spec_dsl.rdf.model import ROS
 from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
 from motion_spec_dsl.rdf.quantities import emit_context_members
 from motion_spec_dsl.vocab import (
@@ -83,6 +83,7 @@ from motion_spec_dsl.vocab import (
     QUDT_SCHEMA,
     RBDYN_OP,
     RBDYN_OP_EXT,
+    ROS,
     SENSORS,
     SIM,
     SLV,
@@ -448,7 +449,8 @@ def emit_constraint_handler(
         if isinstance(target, (UntilMonitorRef, WhenMonitorRef)):
             section = target.motion.when if isinstance(target, WhenMonitorRef) else target.motion.until
             items = flatten_constraint_items(section.constraints)
-            guard, _node_type, _members = section_expression(em, target.motion, section)
+            expression, _members = section_expression(em, target.motion, section)
+            guard = expression[0] if expression is not None else None
         elif isinstance(target.constraint, ConstraintGroup):
             items = target.constraint.constraints
             guard = URIRef(target.constraint.uri)
@@ -476,10 +478,25 @@ def emit_constraint_handler(
             signal_node = URIRef(monitor.event.uri)
             em.graph.add((signal_node, RDF.type, EL.Event))
             em.graph.add((event_loop_node, EL["has-event"], signal_node))
+            em.graph.add((event_loop_node, RDF.type, EL.EventLoop))
+            em.graph.add((monitor_node, RDF.type, CSTR_HDL.EdgeTriggeredMonitor))
+            em.graph.add((monitor_node, CSTR_HDL.event, signal_node))
+            em.graph.add((monitor_node, CSTR_HDL["event-queue"], event_loop_node))
+            if monitor.fallback is not None:
+                fallback = owned_uri(em, f"motion-{monitor.fallback.name}", monitor.fallback)
+                em.graph.add((monitor_node, CSTR_HDL_EXT["fallback-motion"], fallback))
+            if monitor.debounce_duration is not None:
+                debounce = URIRef(f"{monitor.uri}.debounce")
+                emit_scalar_quantity(
+                    em, debounce, monitor.debounce_duration, NS_MM_QUDT_QTY["Time"], DSL_UNITS[monitor.debounce_unit].iri
+                )
+                em.graph.add((monitor_node, CSTR_HDL_EXT["debounce-duration"], debounce))
         elif monitor.flag:
             signal_node = URIRef(f"{monitor.uri}.{monitor.flag}")
             em.graph.add((signal_node, RDF.type, EL.Flag))
             em.graph.add((event_loop_node, EL["has-flag"], signal_node))
+            em.graph.add((monitor_node, RDF.type, CSTR_HDL.LevelTriggeredMonitor))
+            em.graph.add((monitor_node, CSTR_HDL.flag, signal_node))
         em.graph.add((monitor_node, RDF.type, CSTR_HDL.Monitor))
         em.graph.add((monitor_node, CSTR_HDL.error, error_node))
         for guard in guards:
@@ -528,23 +545,6 @@ def emit_constraint_handler(
                 em.graph.add((row, RDF.value, Literal(value)))
                 for condition in conditions:
                     em.graph.add((row, CSTR_EXT["has-constraint"], condition))
-        if monitor.trigger is not None:
-            em.graph.add((event_loop_node, RDF.type, EL.EventLoop))
-            em.graph.add((monitor_node, RDF.type, CSTR_HDL.EdgeTriggeredMonitor))
-            em.graph.add((monitor_node, CSTR_HDL.event, signal_node))
-            em.graph.add((monitor_node, CSTR_HDL["event-queue"], event_loop_node))
-            if monitor.fallback is not None:
-                fallback = owned_uri(em, f"motion-{monitor.fallback.name}", monitor.fallback)
-                em.graph.add((monitor_node, CSTR_HDL_EXT["fallback-motion"], fallback))
-            if monitor.debounce_duration is not None:
-                debounce = URIRef(f"{monitor.uri}.debounce")
-                emit_scalar_quantity(
-                    em, debounce, monitor.debounce_duration, NS_MM_QUDT_QTY["Time"], DSL_UNITS[monitor.debounce_unit].iri
-                )
-                em.graph.add((monitor_node, CSTR_HDL_EXT["debounce-duration"], debounce))
-        elif monitor.flag:
-            em.graph.add((monitor_node, RDF.type, CSTR_HDL.LevelTriggeredMonitor))
-            em.graph.add((monitor_node, CSTR_HDL.flag, signal_node))
         em.graph.add((handler_node, CSTR_HDL.monitors, monitor_node))
     individual = [
         monitor for monitor in handler.monitors if not isinstance(monitor.constraint, (UntilMonitorRef, WhenMonitorRef))
@@ -602,7 +602,7 @@ def emit_constraint_handler(
         if handler.runs_in is not None:
             em.graph.add((node, CSTR_HDL_EXT["runs-in-state"], URIRef(handler.runs_in.uri)))
         direction = (perturbation.force_direction or perturbation.moment_direction).quantity.resolved
-        as_seen_by = owned_uri(em, geo_prop(direction.props, "as-seen-by") or geo_prop(direction.props, "wrt"), direction)
+        as_seen_by = owned_uri(em, seen_by_frame(direction), direction)
         point_node = declared_uri(f"point-{perturbation.name}", perturbation)
         position_node = declared_uri(f"position-{perturbation.name}", perturbation)
         emit_zero_position_coordinate(em, position_node, point_node, as_seen_by)

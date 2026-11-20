@@ -10,13 +10,15 @@ from typing import Any
 
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
-from rdflib.term import URIRef
+from rdflib.term import Node, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
+from motion_spec_dsl.classes.constraints import ANGLE_VIEW_FORMS
 from motion_spec_dsl.classes.context import (
     BODY_LINE_DISTANCE_OP,
     ConfigValue,
+    ContextDeclarationType,
     ContextQuantity,
     ContextRef,
     Measure,
@@ -35,7 +37,7 @@ from motion_spec_dsl.classes.views import (
     context_subspace_kind,
     leaf_gradient,
 )
-from motion_spec_dsl.rdf.common import AXIS_VECTORS, gradient_scalar_id
+from motion_spec_dsl.rdf.common import AXIS_VECTORS, alignment_id, scalar_id
 from motion_spec_dsl.rdf.emission import (
     Emission,
     add_quantity,
@@ -64,7 +66,7 @@ from motion_spec_dsl.vocab import (
 )
 
 POSE_PART_SUBSPACES = {"position": MAP_EXT.position, "orientation": MAP_EXT.orientation}
-COMPOSITE_PART_VIEWS = {
+COMPOSITE_PART_VIEWS: dict[tuple[ContextDeclarationType, str], tuple[URIRef, URIRef]] = {
     (QuantityType.VelocityTwist, "linvel"): (MAP_EXT.VelocityTwistCoordinateView, MAP["linear-velocity"]),
     (QuantityType.VelocityTwist, "angvel"): (MAP_EXT.VelocityTwistCoordinateView, MAP["angular-velocity"]),
     (QuantityType.AccelerationTwist, "linacc"): (
@@ -94,7 +96,7 @@ class ExpressionPlan:
     gradient: URIRef
     moment: URIRef | None
     norm: URIRef
-    frame: URIRef
+    frame: Node
 
 
 def emit_op_tree(
@@ -145,10 +147,12 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     if scalar_kind is None:
         return URIRef(quantity.uri)
     pose_part = quantity.type in POSE_KINDS and subspace in POSE_PART_SUBSPACES
+    part = None
     if subspace is None:
         view_type, view_subspace = None, None
     elif pose_part:
         view_type, view_subspace = MAP_EXT.PoseCoordinateView, POSE_PART_SUBSPACES[subspace]
+        part = subspace
     else:
         view_type, view_subspace = COMPOSITE_PART_VIEWS[(quantity.type, subspace)]
     suffix = ".".join(part for part in (subspace, axis) if part is not None)
@@ -169,13 +173,13 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     path = quantity.type == ReferenceGeneratorType.Path
     super_node = URIRef(f"{quantity.uri}/reference") if path else URIRef(quantity.uri)
     view_target = node
-    component_coord = None
-    if pose_part and axis is None:
+    component = None
+    if part is not None and axis is None:
         owns_parts = isinstance(quantity.value, (PoseCoordinate, ConfigValue))
-        component_coord = em.pose_parts[(URIRef(quantity.uri), subspace)] if owns_parts else super_node
-        if (component_coord, subspace) in em.component_views:
-            return em.component_views[(component_coord, subspace)]
-        view_target = em.component_relations[(component_coord, subspace)]
+        component = (em.pose_parts[(URIRef(quantity.uri), part)] if owns_parts else super_node, part)
+        if component in em.component_views:
+            return em.component_views[component]
+        view_target = em.component_relations[component]
     if view_target == node:
         add_quantity(em, node, scalar_kind)
     view = URIRef(f"{quantity.uri}.view-{suffix}")
@@ -189,8 +193,8 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
             em.graph.add((view, MAP.subspace, view_subspace))
         if axis is not None:
             em.graph.add((view, MAP.axis, MAP[axis]))
-    if component_coord is not None:
-        em.component_views.setdefault((component_coord, subspace), view)
+    if component is not None:
+        em.component_views.setdefault(component, view)
         return view
     return view_target
 
@@ -275,7 +279,11 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
             emit_direction_coordinate(em, name, frame, AXIS_VECTORS[str(node.axis)])
             return name
         derived = derived_scalar_spec(em, quantity)
-        gradient_id = gradient_scalar_id(derived_scalar_quantity(em, quantity, world_qtys), derived)
+        target = derived_scalar_quantity(em, quantity, world_qtys)
+        if derived.view_form in ANGLE_VIEW_FORMS:
+            gradient_id = f"{alignment_id(target, derived)}-gradient"
+        else:
+            gradient_id = f"{scalar_id(target, derived.view_subspace, None)}-gradient"
         plan = em.plans.get(derived)
         body_line = isinstance(plan, GeometricDistancePlan) and plan.op_type == BODY_LINE_DISTANCE_OP
         if part == "moment" and not body_line:
@@ -351,8 +359,14 @@ def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: A
     if stem in em.expression_plans:
         return
     gradient = gradient_term(em, tree, "gradient", stem, "", owner, world_qtys)
+    if gradient is None:
+        raise TextXSemanticError(
+            f"'{owner.name}' controls an expression with no term the motion moves -- it is driven "
+            "along its terms' gradient",
+            **get_location(owner),
+        )
     moment = gradient_term(em, tree, "moment", stem, "", owner, world_qtys)
-    frame = em.graph.value(gradient, GEOM_COORD["as-seen-by"])
+    frame = next(em.graph.objects(gradient, GEOM_COORD["as-seen-by"]))
     norm = URIRef(f"{stem}-gradient-norm")
     add_quantity(em, norm, QuantityType.Dimensionless)
     norm_op = URIRef(f"{norm}-op")

@@ -692,6 +692,15 @@ class SLV_EXT(DefinedNamespace):
     _NS = Namespace(f"{URI_SECORO_MM}/task/solver-specification#")
 
 
+class ROS(DefinedNamespace):
+    Action: URIRef
+    Topic: URIRef
+
+    _extras = ["channel-name", "type-name", "field-path"]
+
+    _NS = Namespace("https://index.ros.org/p/")
+
+
 SHAPES = {
     ALGO_EXT: (
         f"{URI_SECORO_MM}/algorithm-extension.shacl.ttl",

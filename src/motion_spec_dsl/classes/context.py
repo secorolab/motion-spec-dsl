@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdflib.namespace import Namespace
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.common import NamedNamespaceObject
 from motion_spec_dsl.classes.coordinates import (
@@ -43,7 +45,7 @@ def authored_enum(enum_type: type[EnumT], keyword: str) -> EnumT:
 class WorldQuantity(NamedNamespaceObject):
     """A physical world quantity (pose, twist, wrench, joint state) with geometric props."""
 
-    def __init__(self, parent, type, name, props=None) -> None:
+    def __init__(self, parent, type, name, props) -> None:
         super().__init__(parent=parent, name=name)
         self.type = authored_enum(WorldQuantityType, str(type))
         self.props = props
@@ -166,13 +168,14 @@ def literal_xyz(coords) -> tuple[float, float, float] | None:
     """The three literal numbers of COORDS, or None when one is a reference."""
     if any(element.ref is not None for element in coords.values):
         return None
-    return tuple(float(element.value) for element in coords.values)
+    x, y, z = (float(element.value) for element in coords.values)
+    return x, y, z
 
 
 class ContextQuantity(NamedNamespaceObject):
     """A context quantity: a reference, snapshot, profile, path, or literal value."""
 
-    def __init__(self, parent, type, name, value=None, props=None, of=None, direction=None) -> None:
+    def __init__(self, parent, type, name, value, props, of, direction) -> None:
         super().__init__(parent=parent, name=name)
         try:
             self.type = authored_enum(ReferenceGeneratorType, str(type))
@@ -222,7 +225,7 @@ class ContextPath(ContextQuantity):
     """A path reference generator declared in a context block."""
 
     def __init__(self, parent, name, value) -> None:
-        super().__init__(parent, ReferenceGeneratorType.Path, name, value)
+        super().__init__(parent, ReferenceGeneratorType.Path, name, value, None, None, None)
 
 
 class Measure:
@@ -378,7 +381,7 @@ def geo_prop_events(props: GeometricProps | None, key: str) -> list:
     return next((pair.events for pair in props.pairs if pair.key == key), [])
 
 
-def geo_prop_value(props: GeometricProps | None, key: str) -> object | None:
+def geo_prop_value(props: GeometricProps | None, key: str) -> Any | None:
     """The structure geometric prop KEY of PROPS carries, or None."""
     if not isinstance(props, GeometricProps):
         return None
@@ -398,13 +401,47 @@ def pose_frame_names(quantity) -> tuple[str, str, str] | None:
     """A pose's (of, wrt, as-seen-by) frames, through a snapshot's source when it states none."""
     props = quantity.props
     of_frame = geo_prop(props, "of")
-    if of_frame is None and isinstance(quantity.value, (SnapshotValue, ConfigValue)):
+    if (
+        of_frame is None
+        and isinstance(quantity, ContextQuantity)
+        and isinstance(quantity.value, (SnapshotValue, ConfigValue))
+    ):
         props = quantity.value.source.quantity.props
         of_frame = geo_prop(props, "of")
     wrt_frame = geo_prop(props, "wrt")
     if of_frame is None or wrt_frame is None:
         return None
     return of_frame, wrt_frame, geo_prop(props, "as-seen-by") or wrt_frame
+
+
+def stated_pose_frames(quantity) -> tuple[str, str, str]:
+    """A pose's (of, wrt, as-seen-by) frames where a pose must state them, as `pose_frame_names`.
+
+    Raises:
+        TextXSemanticError: when the pose, or its snapshot's source, states no `of` or no `wrt`
+    """
+    frames = pose_frame_names(quantity)
+    if frames is None:
+        raise TextXSemanticError(
+            f"pose '{quantity.name}' states no 'of' or no 'wrt' -- a pose relates two frames",
+            **get_location(quantity),
+        )
+    return frames
+
+
+def seen_by_frame(quantity) -> str:
+    """The frame a quantity is seen by: its `as-seen-by`, else its `wrt`.
+
+    Raises:
+        TextXSemanticError: when it states neither
+    """
+    frame = geo_prop(quantity.props, "as-seen-by") or geo_prop(quantity.props, "wrt")
+    if frame is None:
+        raise TextXSemanticError(
+            f"'{quantity.name}' states no 'as-seen-by' or 'wrt' -- its coordinates need a frame",
+            **get_location(quantity),
+        )
+    return frame
 
 
 def quantity_axis_frame(quantity: WorldQuantity) -> str | None:
@@ -435,7 +472,7 @@ def path_pose_endpoints(quantity) -> tuple:
     return tuple(ref.quantity for ref in refs if ref.quantity is not None)
 
 
-GEOMETRIC_DISTANCE_SUBSPACE: dict[str, str] = {
+GEOMETRIC_DISTANCE_SUBSPACE: dict[str | None, str] = {
     "PointPlaneToLinearDistance": "point-plane-distance",
     "PointLineToLinearDistance": "point-line-distance",
     "PointBodyLineToLinearDistance": "point-body-line-distance",
@@ -444,7 +481,7 @@ GEOMETRIC_DISTANCE_SUBSPACE: dict[str, str] = {
     "LineOnLineProjection": "line-line-projection",
 }
 
-WORLD_SUBSPACE_SCALAR_TYPES = {
+WORLD_SUBSPACE_SCALAR_TYPES: dict[tuple[WorldQuantityType, str | None], QuantityType] = {
     (WorldQuantityType.VelocityTwist, "angular"): QuantityType.AngularVelocity,
     (WorldQuantityType.VelocityTwist, "linear"): QuantityType.LinearVelocity,
     (WorldQuantityType.Wrench, "torque"): QuantityType.Torque,
@@ -457,18 +494,16 @@ JOINT_SCALAR_TYPES = {
     WorldQuantityType.JointForce: QuantityType.Torque,
 }
 
-POSE_SUBSPACE_SCALAR_TYPES = {
+POSE_SUBSPACE_SCALAR_TYPES: dict[str | None, QuantityType] = {
     "pose": QuantityType.Pose,
     "distance": QuantityType.Distance,
     "rotation": QuantityType.PlaneAngle,
-    "alignment": QuantityType.Angle,
-    "incident-angle": QuantityType.Angle,
-    "plane-angle": QuantityType.Angle,
-    **{subspace: QuantityType.Distance for subspace in GEOMETRIC_DISTANCE_SUBSPACE.values()},
+    **dict.fromkeys(("alignment", "incident-angle", "plane-angle"), QuantityType.Angle),
+    **dict.fromkeys(GEOMETRIC_DISTANCE_SUBSPACE.values(), QuantityType.Distance),
 }
 
 
-def scalar_type(quantity: WorldQuantity, subspace: str, axis: str | None):
+def scalar_type(quantity: WorldQuantity, subspace: str | None, axis: str | None):
     """The kind a `quantity.subspace[.axis]` view reads: Pose.position is a Position, .x a Distance."""
     if quantity.type in JOINT_SCALAR_TYPES:
         return JOINT_SCALAR_TYPES[quantity.type]
@@ -482,7 +517,7 @@ def scalar_type(quantity: WorldQuantity, subspace: str, axis: str | None):
     return WORLD_SUBSPACE_SCALAR_TYPES.get((quantity.type, subspace), subspace)
 
 
-NORM_SCALAR_TYPES = {
+NORM_SCALAR_TYPES: dict[QuantityType | str | None, QuantityType] = {
     QuantityType.Position: QuantityType.Distance,
     QuantityType.LinearVelocity: QuantityType.LinearVelocity,
     QuantityType.AngularVelocity: QuantityType.AngularVelocity,
@@ -500,7 +535,7 @@ def geometric_operand_kind(operand: object) -> str | None:
     return None
 
 
-GEOMETRIC_OPERAND_KINDS = {
+GEOMETRIC_OPERAND_KINDS: dict[ContextDeclarationType, str] = {
     QuantityType.Pose: "point",
     QuantityType.Line: "line",
     QuantityType.Plane: "plane",
@@ -508,12 +543,12 @@ GEOMETRIC_OPERAND_KINDS = {
 
 
 # line-line order is no key: in1/in2 pick s1 or s2
-GEOMETRIC_DISTANCE_OPS: dict[tuple[str, str], str] = {
+GEOMETRIC_DISTANCE_OPS: dict[tuple[str | None, str | None], str] = {
     ("point", "plane"): "PointPlaneToLinearDistance",
     ("point", "line"): "PointLineToLinearDistance",
     ("line", "line"): "LineLineToLinearDistance",
 }
-GEOMETRIC_PROJECTION_OPS: dict[tuple[str, str], str] = {
+GEOMETRIC_PROJECTION_OPS: dict[tuple[str | None, str | None], str] = {
     ("point", "line"): "PointOnLineProjection",
     ("line", "line"): "LineOnLineProjection",
 }

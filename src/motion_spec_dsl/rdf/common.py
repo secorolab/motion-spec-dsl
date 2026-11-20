@@ -26,7 +26,7 @@ JOINT_TYPES = {
 }
 
 
-def scalar_id(quantity: WorldQuantity, subspace: str, axis: str | None) -> str:
+def scalar_id(quantity: WorldQuantity, subspace: str | None, axis: str | None) -> str:
     """The id stem of a scalar view: `<name>.<subspace>[.<axis>]`, the bare name for a joint."""
     if quantity.type in JOINT_TYPES:
         return quantity.name
@@ -58,7 +58,7 @@ def alignment_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -
     return scalar_id(quantity, stem, None)
 
 
-def norm_id(quantity: WorldQuantity, subspace: str, across: str | None) -> str:
+def norm_id(quantity: WorldQuantity, subspace: str | None, across: str | None) -> str:
     """The id of a norm scalar, qualified by the direction it is taken across."""
     stem = f"{scalar_id(quantity, subspace, None)}.norm"
     return stem if across is None else f"{stem}-across-{across}"

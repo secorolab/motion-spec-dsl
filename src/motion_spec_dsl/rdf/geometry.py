@@ -32,7 +32,7 @@ from rdf_utils.models.vocab import (
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import PROV, RDF, RDFS, XSD
-from rdflib.term import BNode, Literal, URIRef
+from rdflib.term import BNode, Literal, Node, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
@@ -186,12 +186,9 @@ def emit_combined_pose_coordinate(
     em.graph.add((pose_relation, URI_GEOM_PRED_OF_ORIENT, orientation_relation))
 
 
-def emit_declared_pose_frame_metadata(em: Emission, node: URIRef, quantity) -> URIRef | None:
-    """Attach a context pose's authored of, wrt and as-seen-by frames; None when it states none."""
-    frames = pose_frame_names(quantity)
-    if frames is None:
-        return None
-    of_node, wrt_node, seen_by_node = (owned_uri(em, name, quantity) for name in frames)
+def emit_pose_frames(em: Emission, node: URIRef, frames: tuple[str, str, str], owner) -> URIRef:
+    """Attach a pose's (of, wrt, as-seen-by) FRAMES, named in OWNER's namespace; returns its relation."""
+    of_node, wrt_node, seen_by_node = (owned_uri(em, name, owner) for name in frames)
     relation = emit_geom_relation(
         em, node, "pose", of_node, wrt_node, seen_by_node, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
     )
@@ -205,14 +202,13 @@ def emit_snapshot_geometry_metadata(em: Emission, node: URIRef, quantity: Contex
     The offset's output carries no frames of its own; a derived goal authored `of` the gripper is
     a goal for the gripper, and a path joins only endpoints that are poses of one body.
     """
+    frames = pose_frame_names(quantity)
     if quantity.type == QuantityType.Pose:
         em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.M))
         em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
-        pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
-        if pose_relation is not None:
-            emit_combined_pose_coordinate(em, node, pose_relation)
+        if frames is not None:
+            emit_combined_pose_coordinate(em, node, emit_pose_frames(em, node, frames, quantity))
         return
-    frames = pose_frame_names(quantity)
     if frames is None:
         return
     of_frame, wrt_frame, as_seen_by = frames
@@ -229,7 +225,7 @@ def emit_snapshot_geometry_metadata(em: Emission, node: URIRef, quantity: Contex
 
 
 def emit_direction_coordinate(
-    em: Emission, node: URIRef, as_seen_by: URIRef, vector: tuple[float, float, float] | None = None
+    em: Emission, node: URIRef, as_seen_by: Node, vector: tuple[float, float, float] | None = None
 ) -> None:
     """A unit direction coordinate, dimensionless, optionally with its components.
 

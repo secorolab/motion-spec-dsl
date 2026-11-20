@@ -63,7 +63,7 @@ from motion_spec_dsl.rdf.expressions import (
     emit_op_tree,
 )
 from motion_spec_dsl.rdf.geometry import emit_profile_view_node, view_node
-from motion_spec_dsl.rdf.model import CONSTRAINT_TYPE_OVERRIDE, CSTR_TYPE_NAME, ROS, SCALAR_UNIT
+from motion_spec_dsl.rdf.model import CONSTRAINT_TYPE_OVERRIDE, CSTR_TYPE_NAME, SCALAR_UNIT
 from motion_spec_dsl.rdf.plans import ReferencePlan, resolve_constraint_quantity
 from motion_spec_dsl.rdf.quantities import (
     emit_context_members,
@@ -80,6 +80,7 @@ from motion_spec_dsl.vocab import (
     MOT,
     QUDT_QKIND,
     QUDT_SCHEMA,
+    ROS,
     SOSA,
     TIME,
 )
@@ -196,6 +197,13 @@ def emit_constraints(
                 em.reference_plans[spec] = ReferencePlan(stated, None, None, None, stated)
                 em.graph.add((node, CSTR["reference-value"], stated))
                 band = spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration)
+                if band is None:
+                    raise TextXSemanticError(
+                        f"equality constraint '{spec.name}' states no band -- an equality is only ever met "
+                        "within one; write '... within <band>' or declare a default for "
+                        f"'{QuantityType.Duration}' in a 'tolerances' block",
+                        **get_location(spec),
+                    )
                 em.graph.add((node, CSTR_EXT.tolerance, duration_node(em, band, motion, f"{spec.name}-tolerance")))
             continue
         if view.moving is not None or view.progress is not None:
@@ -221,6 +229,12 @@ def emit_constraints(
                 continue
             em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
             ctrl = em.controller_by_spec.get(spec)
+            if ctrl is None:
+                raise TextXSemanticError(
+                    f"'{spec.name}' moves along a path no controller drives -- its profile runs "
+                    "in a controller of a constraint handler",
+                    **get_location(spec),
+                )
             ref_node, profile_node = emit_velocity_profile_reference(
                 em, ctrl, spec, None, QuantityType.LinearVelocity, operand.profile.quantity
             )
@@ -338,6 +352,12 @@ def emit_constraints(
                 )
             if isinstance(reference_qty, ContextQuantity) and reference_qty.type == ReferenceGeneratorType.Admittance:
                 ctrl = em.controller_by_spec.get(spec)
+                if ctrl is None:
+                    raise TextXSemanticError(
+                        f"'{spec.name}' yields to admittance '{reference_qty.name}' no controller "
+                        "drives -- the filter runs in a controller of a constraint handler",
+                        **get_location(spec),
+                    )
                 admittance = reference_qty.value
                 admittance_node = declared_uri(f"{spec.name}-{ctrl.name}-admit-ref", ctrl)
                 add_quantity(em, admittance_node, scalar_t)
@@ -418,9 +438,7 @@ def emit_velocity_profile_reference(
 
     Returns the setpoint and the profile op computing it.
     """
-    if profile_qty is None:
-        profile_qty = ctrl.params.profile.quantity
-    profile_qty = profile_qty.resolved
+    profile_qty = (profile_qty if profile_qty is not None else ctrl.params.profile.quantity).resolved
     profile = profile_qty.value
     out_node = declared_uri(f"{spec.name}-{ctrl.name}-profile-ref", ctrl)
     add_quantity(em, out_node, scalar_t)
@@ -473,11 +491,13 @@ def section_expression_type(logic: str | None, member_count: int) -> URIRef | No
     return None
 
 
-def section_expression(em: Emission, motion: GuardedMotion, section) -> tuple[URIRef | None, URIRef | None, list]:
-    """A when or until section's expression node, its type, and its enabled ungrouped members.
+def section_expression(
+    em: Emission, motion: GuardedMotion, section
+) -> tuple[tuple[URIRef, URIRef] | None, list]:
+    """A when or until section's expression node with its type, and its enabled ungrouped members.
 
-    The node is None when the members link flat. The motion and any whole-section monitor both
-    resolve through here, so a monitor never points at a node the section did not mint.
+    The expression is None when the members link flat. The motion and any whole-section monitor
+    both resolve through here, so a monitor never points at a node the section did not mint.
     """
     members = [
         item.constraint
@@ -487,18 +507,19 @@ def section_expression(em: Emission, motion: GuardedMotion, section) -> tuple[UR
     members = [member for member in members if not member.disabled]
     node_type = section_expression_type(section.logic, len(members))
     if node_type is None:
-        return None, None, members
+        return None, members
     name = f"motion-{motion.name}-{section.kind}-{SECTION_EXPRESSION_SUFFIX[node_type]}"
-    return owned_uri(em, name, motion), node_type, members
+    return (owned_uri(em, name, motion), node_type), members
 
 
 def emit_section_constraints(em: Emission, motion: GuardedMotion, motion_node: URIRef, section, predicate: URIRef) -> None:
     """A section's enabled constraints, under its expression node when it has one."""
-    expression_node, node_type, members = section_expression(em, motion, section)
-    if expression_node is None:
+    expression, members = section_expression(em, motion, section)
+    if expression is None:
         for member in members:
             em.graph.add((motion_node, predicate, URIRef(member.uri)))
         return
+    expression_node, node_type = expression
     em.graph.add((expression_node, RDF.type, node_type))
     em.graph.add((motion_node, predicate, expression_node))
     for member in members:

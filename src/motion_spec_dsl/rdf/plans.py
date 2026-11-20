@@ -39,10 +39,12 @@ from motion_spec_dsl.classes.context import (
     geo_prop,
     geometric_operand_kind,
     literal_xyz,
-    pose_frame_names,
+    seen_by_frame,
+    stated_pose_frames,
 )
 from motion_spec_dsl.classes.views import (
     LINE_LINE_OPS,
+    binary_view_carrier,
     constraint_carrier,
     derived_view_constraint,
     distance_operand,
@@ -69,8 +71,8 @@ from motion_spec_dsl.vocab import (
 class DistancePlan:
     """A distance relation's pose endpoints, carrier, and the origin Points it is between."""
 
-    start: WorldQuantity
-    end: WorldQuantity
+    start: WorldQuantity | ContextQuantity
+    end: WorldQuantity | ContextQuantity
     target: WorldQuantity
     relation_a: str
     relation_b: str
@@ -143,12 +145,19 @@ def derived_scalar_spec(em: Emission, quantity: ContextQuantity) -> ConstraintSp
     return em.derived_specs[quantity]
 
 
-def derived_scalar_quantity(em: Emission, quantity: ContextQuantity, world_qtys) -> WorldQuantity | None:
-    """The carrier a spec scalar defined by a binary view resolves to, its ops emitted once."""
+def derived_scalar_quantity(em: Emission, quantity: ContextQuantity, world_qtys) -> WorldQuantity:
+    """The carrier a spec scalar defined by a binary view resolves to, its ops emitted once.
+
+    Raises:
+        TextXSemanticError: when its view resolves to no world quantity, as a plane-to-direction angle
+    """
     if quantity not in em.derived_scalars:
-        em.derived_scalars[quantity] = resolve_constraint_quantity(
-            em, derived_scalar_spec(em, quantity), world_qtys
-        )
+        target = resolve_constraint_quantity(em, derived_scalar_spec(em, quantity), world_qtys)
+        if target is None:
+            raise TextXSemanticError(
+                f"'{quantity.name}' derives its value from no world quantity", **get_location(quantity)
+            )
+        em.derived_scalars[quantity] = target
     return em.derived_scalars[quantity]
 
 
@@ -172,9 +181,9 @@ def distance_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Di
         return em.plans[spec]
     start = distance_operand(spec.view.binary.left, world_qtys)
     end = distance_operand(spec.view.binary.right, world_qtys)
-    start_frame = pose_frame_names(start)[0]
-    end_frame = pose_frame_names(end)[0]
-    target = constraint_carrier(spec, world_qtys)
+    start_frame = stated_pose_frames(start)[0]
+    end_frame = stated_pose_frames(end)[0]
+    target = binary_view_carrier(spec, world_qtys)
     relation_a = str(frame_origin(em, owned_uri(em, start_frame, start)))
     relation_b = str(frame_origin(em, owned_uri(em, end_frame, end)))
     plan = DistancePlan(start, end, target, relation_a, relation_b)
@@ -198,7 +207,8 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
     expr = spec.expr
     if spec.alignment_is_pointwise:
         if form == ViewForm.Alignment:
-            nonzero = [v for v in literal_xyz(right.value.coords) if abs(v) > 1e-9]
+            literal = literal_xyz(right.value.coords)
+            nonzero = [v for v in literal if abs(v) > 1e-9] if literal is not None else []
             if len(nonzero) != 1 or abs(abs(nonzero[0]) - 1.0) > 1e-6:
                 raise TextXSemanticError(
                     f"'{spec.name}' reference operand is no signed unit frame axis -- a point "
@@ -240,12 +250,10 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
             radians.append(value)
         if len(radians) == 2 and None not in radians and not radians[0] < radians[1]:
             raise TextXSemanticError(f"'{spec.name}' lower bound is not below its upper bound", **get_location(spec))
-    target = constraint_carrier(spec, world_qtys)
-    seen_by = geo_prop(reference.props, "as-seen-by") or geo_prop(reference.props, "wrt")
-    pose_seen_by = (
-        geo_prop(target.props, "as-seen-by") or geo_prop(target.props, "wrt") if target is not None else None
-    )
-    if target is not None and seen_by is not None and pose_seen_by != seen_by:
+    target = binary_view_carrier(spec, world_qtys)
+    seen_by = seen_by_frame(reference)
+    pose_seen_by = geo_prop(target.props, "as-seen-by") or geo_prop(target.props, "wrt")
+    if pose_seen_by != seen_by:
         raise TextXSemanticError(
             f"'{spec.name}' reads '{target.name}', seen by '{pose_seen_by}', from "
             f"'{seen_by}' -- an angle answers in the frame the pose is seen by",
@@ -287,16 +295,28 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
             **get_location(spec),
         )
     motion = spec.motion
-    target = constraint_carrier(spec, world_qtys)
-    stem = target.name
     primitive = b_ref.resolved
     primitive_direction = primitive.direction.resolved
     if op_type in LINE_LINE_OPS:
+        target = binary_view_carrier(spec, world_qtys)
+        stem = target.name
         line_a = a_ref.resolved
         dir_a = line_a.direction.resolved
         frame = geo_prop(dir_a.props, "as-seen-by")
+        if frame is None:
+            raise TextXSemanticError(
+                f"direction '{dir_a.name}' of line '{line_a.name}' states no 'as-seen-by' -- the "
+                "line-line operator reads both lines in it",
+                **get_location(dir_a),
+            )
         origin_a = existing_world_pose(world_qtys, str(line_a.of.uri), frame)
         origin_b = existing_world_pose(world_qtys, str(primitive.of.uri), frame)
+        if origin_a is None or origin_b is None:
+            raise TextXSemanticError(
+                f"'{spec.name}' relates lines of '{line_a.of.name}' and '{primitive.of.name}' -- a "
+                f"world pose of each wrt '{frame}' must be declared, the operator differences them",
+                **get_location(spec),
+            )
         pose_diff = owned_uri(em, f"{stem}-pose-diff", motion)
         diff_op = owned_uri(em, f"compute-{stem}-pose-diff", motion)
         em.graph.add((diff_op, RDF.type, GEOM_OP_EXT.PoseDiffEvaluator))
@@ -329,7 +349,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         em.plans[spec] = plan
         return plan
     point = distance_operand(a_ref, world_qtys)
-    point_of, point_wrt, _ = pose_frame_names(point)
+    point_of, point_wrt, _ = stated_pose_frames(point)
     primitive_seen_by = geo_prop(primitive_direction.props, "as-seen-by")
     if primitive_seen_by != point_wrt:
         role = "normal" if primitive.type == QuantityType.Plane else "direction"
@@ -340,11 +360,18 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         )
     primitive_frame = str(primitive.of.uri)
     body_line = op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt
-    origin = None if body_line else existing_world_pose(world_qtys, primitive_frame, point_wrt)
+    origin = point if body_line else existing_world_pose(world_qtys, primitive_frame, point_wrt)
+    if origin is None:
+        raise TextXSemanticError(
+            f"'{spec.name}' measures from '{primitive.name}' -- no world pose of "
+            f"'{primitive_frame}' wrt '{point_wrt}' is declared, and the operator reads it at runtime",
+            **get_location(spec),
+        )
+    target = binary_view_carrier(spec, world_qtys)
     plan = GeometricDistancePlan(
         op_type="PointBodyLineToLinearDistance" if body_line else op_type,
         in1=str(point.uri),
-        in2=str(point.uri if body_line else origin.uri),
+        in2=str(origin.uri),
         direction=str(primitive_direction.uri),
         pose=None,
         diff_in1=None,

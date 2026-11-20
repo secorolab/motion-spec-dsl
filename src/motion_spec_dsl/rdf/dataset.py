@@ -9,7 +9,9 @@ from typing import Any
 
 from rdflib.graph import Dataset
 from rdflib.namespace import RDF, XSD
-from rdflib.term import Literal, URIRef
+from rdflib.term import Literal, Node, URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
     motion_context_quantities,
@@ -111,6 +113,11 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
         owner = derived.motion
         emit_map_operations(em, owner, [derived], all_world_qtys)
         target = resolve_constraint_quantity(em, derived, all_world_qtys)
+        if target is None:
+            raise TextXSemanticError(
+                f"'{declaration.name}' derives its value from no world quantity",
+                **get_location(declaration),
+            )
         scalar = owned_uri(em, scalar_id(target, derived.view_subspace, None), owner)
         zero = owned_uri(em, f"{declaration.name}-zero", owner)
         add_quantity(em, zero, QuantityType.Distance)
@@ -121,7 +128,7 @@ def build_dataset(model: Model) -> tuple[Dataset, dict[str, Any]]:
         em.graph.add((copy_op, ALGO_EXT["in"], zero))
         em.graph.add((copy_op, ALGO_EXT.out, declared_node))
     # rdflib writes whole doubles bare under a context
-    datatypes: dict[URIRef, set[URIRef]] = {}
+    datatypes: dict[Node, set[URIRef | None]] = {}
     for _subject, predicate, obj in em.graph:
         if isinstance(obj, Literal) and obj.datatype in COERCIBLE_DATATYPES:
             datatypes.setdefault(predicate, set()).add(obj.datatype)

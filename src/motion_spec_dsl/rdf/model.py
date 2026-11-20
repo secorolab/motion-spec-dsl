@@ -24,9 +24,9 @@ from rdf_utils.models.vocab import (
 )
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib import URIRef
-from rdflib.namespace import SDO, SSN, XSD, DefinedNamespace, Namespace
+from rdflib.namespace import SDO, SSN, XSD
 
-from motion_spec_dsl.classes.context import QuantityType, WorldQuantityType
+from motion_spec_dsl.classes.context import ContextDeclarationType, QuantityType, WorldQuantityType
 from motion_spec_dsl.vocab import (
     AGN,
     ALGO_EXT,
@@ -55,20 +55,13 @@ from motion_spec_dsl.vocab import (
     RBDYN_ENT,
     RBDYN_OP,
     RBDYN_OP_EXT,
+    ROS,
     SIM,
     SLV,
     SLV_EXT,
     SOSA,
     TIME,
 )
-
-
-class ROS(DefinedNamespace):
-    Action: URIRef
-    Topic: URIRef
-    _extras = ("channel-name", "type-name", "field-path")
-    _NS = Namespace("https://index.ros.org/p/")
-
 
 # (<Domain>Reference, <Domain>Coordinate, of-<domain>, relation)
 GEOM_DOMAIN_SPLIT: dict[str, tuple[URIRef, URIRef, URIRef, URIRef]] = {
@@ -208,7 +201,7 @@ CONSTRAINT_TYPE_OVERRIDE: dict[Any, tuple[Any, str]] = {
 # quantity kinds are individuals, not classes
 QKIND_PREFIXES = (str(QUDT_QKIND), str(QKIND_EXT))
 
-CONTEXT_COMPOSITE_WORLD_TYPE: dict[QuantityType, WorldQuantityType] = {
+CONTEXT_COMPOSITE_WORLD_TYPE: dict[ContextDeclarationType, WorldQuantityType] = {
     QuantityType.Pose: WorldQuantityType.Pose,
     QuantityType.VelocityTwist: WorldQuantityType.VelocityTwist,
     QuantityType.Wrench: WorldQuantityType.Wrench,

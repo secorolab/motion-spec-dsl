@@ -24,15 +24,14 @@ from motion_spec_dsl.classes.context import (
     QuantityType,
     WorldQuantityType,
     geo_prop,
-    pose_frame_names,
     scalar_type,
+    seen_by_frame,
+    stated_pose_frames,
 )
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
-from motion_spec_dsl.classes.views import resolve_world_quantity
 from motion_spec_dsl.rdf.common import (
     alignment_id,
     constraint_scalar_id,
-    gradient_scalar_id,
     scalar_id,
 )
 from motion_spec_dsl.rdf.emission import (
@@ -69,7 +68,7 @@ from motion_spec_dsl.vocab import (
     QUDT_SCHEMA,
 )
 
-ANGLE_RELATION_TYPES = {
+ANGLE_RELATION_TYPES: dict[ViewForm | None, URIRef] = {
     ViewForm.Alignment: GEOM_REL_EXT.DirectionDirectionAngularDistance,
     ViewForm.IncidentAngle: GEOM_REL_EXT.DirectionPlaneAngularDistance,
     ViewForm.PlaneAngle: GEOM_REL_EXT.PlanePlaneAngularDistance,
@@ -99,7 +98,6 @@ def emit_scalar_views(
         spec_views = WORLD_SPECS.get(qty.type)
         if spec_views is None:
             continue
-        world_view = spec_views.views.get(subspace)
         if pose and subspace == "rotation" and axis is None:
             rotation = True
             continue
@@ -122,7 +120,10 @@ def emit_scalar_views(
                 seen.add(key)
                 view_node(em, spec.view, motion)
             continue
-        if axis is None or world_view is None or (qty.name, subspace, axis) in seen:
+        if axis is None or subspace is None or (qty.name, subspace, axis) in seen:
+            continue
+        world_view = spec_views.views.get(subspace)
+        if world_view is None:
             continue
         seen.add((qty.name, subspace, axis))
         sid = scalar_id(qty, subspace, axis)
@@ -202,14 +203,13 @@ def emit_map_operations(
     for spec in constraints:
         if spec.view_form != ViewForm.DistanceBetween or spec.view.axis is not None:
             continue
-        qty = resolve_constraint_quantity(em, spec, world_qtys)
+        plan = distance_plan(em, spec, world_qtys)
         if spec.view_subspace != "distance":
             continue
-        distance_id = scalar_id(qty, "distance", None)
+        distance_id = scalar_id(plan.target, "distance", None)
         if distance_id in em.emitted_distance_ops:
             continue
         em.emitted_distance_ops.add(distance_id)
-        plan = distance_plan(em, spec, world_qtys)
         distance_node = owned_uri(em, distance_id, motion)
         add_quantity(em, distance_node, QuantityType.Distance)
         em.graph.add((distance_node, RDF.type, GEOM_COORD.DistanceReference))
@@ -242,13 +242,12 @@ def emit_map_operations(
         form = spec.view_form
         if form not in ANGLE_VIEW_FORMS:
             continue
-        qty = resolve_constraint_quantity(em, spec, world_qtys)
-        angle_id = alignment_id(qty, spec)
+        plan = angle_plan(em, spec, world_qtys)
+        angle_id = alignment_id(plan.target, spec)
         if angle_id in em.emitted_alignment_ops:
             continue
         em.emitted_alignment_ops.add(angle_id)
-        plan = angle_plan(em, spec, world_qtys)
-        reference_frame = owned_uri(em, geo_prop(plan.target.props, "wrt"), motion)
+        reference_frame = owned_uri(em, stated_pose_frames(plan.target)[1], motion)
         reference = URIRef(plan.reference.uri)
         rotated_node = owned_uri(em, f"{angle_id}-rotated", motion)
         emit_direction_coordinate(em, rotated_node, reference_frame)
@@ -271,7 +270,7 @@ def emit_map_operations(
         em.graph.add((theta_node, GEOM_COORD.of, relation))
         angle_op = owned_uri(em, f"compute-{angle_id}", motion)
         if form == ViewForm.IncidentAngle:
-            gradient_node = owned_uri(em, gradient_scalar_id(qty, spec), motion)
+            gradient_node = owned_uri(em, f"{angle_id}-gradient", motion)
             emit_direction_coordinate(em, gradient_node, reference_frame)
             em.graph.add((angle_op, RDF.type, GEOM_OP_EXT.DirectionPlaneToAngularDistance))
             em.graph.add((angle_op, GEOM_OP.in1, rotated_node))
@@ -295,7 +294,7 @@ def emit_map_operations(
             em.graph.add((vector_op, GEOM_OP.in2, reference))
             em.graph.add((vector_op, GEOM_OP.out, vector_node))
             continue
-        gradient_node = owned_uri(em, gradient_scalar_id(qty, spec), motion)
+        gradient_node = owned_uri(em, f"{angle_id}-gradient", motion)
         emit_direction_coordinate(em, gradient_node, reference_frame)
         gradient_op = owned_uri(em, f"compute-{angle_id}-gradient", motion)
         em.graph.add((gradient_op, RDF.type, GEOM_OP_EXT.AngleGradientFromDirections))
@@ -305,12 +304,11 @@ def emit_map_operations(
     for spec in constraints:
         if spec.view_form not in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
             continue
-        qty = resolve_constraint_quantity(em, spec, world_qtys)
-        distance_id = scalar_id(qty, spec.view_subspace, None)
+        plan = geometric_distance_plan(em, spec, world_qtys)
+        distance_id = scalar_id(plan.target, spec.view_subspace, None)
         if distance_id in em.emitted_geometric_distance_ops:
             continue
         em.emitted_geometric_distance_ops.add(distance_id)
-        plan = geometric_distance_plan(em, spec, world_qtys)
         body_line = plan.op_type == "PointBodyLineToLinearDistance"
         distance_node = owned_uri(em, distance_id, motion)
         add_quantity(em, distance_node, QuantityType.Distance)
@@ -321,7 +319,7 @@ def emit_map_operations(
         )
         em.graph.add((distance_node, GEOM_COORD.of, relation))
         gradient_frame = owned_uri(em, plan.gradient_frame, motion)
-        gradient_id = gradient_scalar_id(qty, spec)
+        gradient_id = f"{distance_id}-gradient"
         gradient_node = owned_uri(em, gradient_id, motion)
         emit_direction_coordinate(em, gradient_node, gradient_frame)
         op_node = owned_uri(em, f"compute-{distance_id}", motion)
@@ -370,9 +368,9 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         if path in em.followed_paths:
             continue
         projection_node = declared_uri(f"projection-{path.name}", path)
-        moved = resolve_world_quantity(operand.moved, world_qtys)
+        moved = operand.moved
         path_node = path_geometry_node(path)
-        as_seen_by = owned_uri(em, geo_prop(moved.props, "as-seen-by") or geo_prop(moved.props, "wrt"), moved)
+        as_seen_by = owned_uri(em, seen_by_frame(moved), moved)
         parameter_node = declared_uri(f"{path.name}-s", path)
         em.graph.add((parameter_node, RDF.type, QUDT_SCHEMA.Quantity))
         emit_quantity_kind(em, parameter_node, NS_MM_QUDT_QTY["Dimensionless"])
@@ -393,7 +391,7 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
             em.graph.add((direction_node, RDF.type, QUDT_SCHEMA.Quantity))
             emit_direction_coordinate(em, direction_node, as_seen_by)
             em.graph.add((frame_node, GEOM_OP_EXT[term], direction_node))
-        of_frame, wrt_frame, _ = pose_frame_names(moved)
+        of_frame, wrt_frame, _ = stated_pose_frames(moved)
         twist = next(
             quantity
             for quantity in world_qtys.values()

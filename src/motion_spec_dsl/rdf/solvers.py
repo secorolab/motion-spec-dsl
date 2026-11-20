@@ -31,6 +31,7 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityType,
     geo_prop,
     scalar_type,
+    seen_by_frame,
 )
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
 from motion_spec_dsl.classes.units import DSL_UNITS
@@ -90,12 +91,12 @@ def emit_force_command_wrench(
     add_quantity(em, signal, QuantityType.Force)
     em.graph.add((URIRef(ctrl.uri), CSTR_HDL["control-signal"], signal))
     axis = str(spec.view.axis) if spec.view.axis is not None else None
-    constrained = em.constraint_quantities.get(spec)
+    constrained = em.constraint_quantities[spec]
     expression = em.expression_plans.get(constrained)
     if expression is not None:
         as_seen_by, direction_node, point_node = expression.frame, expression.gradient, expression.frame
     else:
-        as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
+        as_seen_by = owned_uri(em, seen_by_frame(qty), qty)
         direction_node = declared_uri(f"direction-{ctrl.name}", ctrl)
         if qty.type == WorldQuantityType.Pose and spec.view_subspace == "distance" and axis is None:
             emit_pose_to_direction(em, direction_node, constrained, as_seen_by, motion, ctrl.name)
@@ -103,7 +104,7 @@ def emit_force_command_wrench(
             emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         else:
             gradient = gradient_scalar_id(qty, spec)
-            if gradient is None and spec.view_form != ViewForm.DistanceBetween:
+            if gradient is None:
                 raise TextXSemanticError(
                     f"force controller '{ctrl.name}' has no line of action -- it needs an axis or a distance",
                     **get_location(ctrl),
@@ -147,11 +148,11 @@ def emit_moment_command_wrench(
     A view with no named axis, or a cone, is one couple along its expression's runtime gradient.
     A couple is reference-point independent, so no position enters the ops.
     """
-    expression = em.expression_plans.get(em.constraint_quantities.get(spec))
+    expression = em.expression_plans.get(em.constraint_quantities[spec])
     if expression is not None:
         as_seen_by = expression.frame
     else:
-        as_seen_by = owned_uri(em, geo_prop(qty.props, "as-seen-by") or geo_prop(qty.props, "wrt"), qty)
+        as_seen_by = owned_uri(em, seen_by_frame(qty), qty)
     axes = [axis for _subspace, axis in command.controlled_axes if axis is not None]
     if expression is not None or (spec.view_form == ViewForm.Alignment and not spec.alignment_is_pointwise):
         axes = []
@@ -159,7 +160,16 @@ def emit_moment_command_wrench(
     emit_zero_position_coordinate(em, position_node, as_seen_by, as_seen_by)
     couples = []
     if not axes:
-        gradient = expression.gradient if expression is not None else owned_uri(em, gradient_scalar_id(qty, spec), motion)
+        if expression is not None:
+            gradient = expression.gradient
+        else:
+            gradient_id = gradient_scalar_id(qty, spec)
+            if gradient_id is None:
+                raise TextXSemanticError(
+                    f"moment controller '{ctrl.name}' has no axis of action -- it needs an axis or an angle",
+                    **get_location(ctrl),
+                )
+            gradient = owned_uri(em, gradient_id, motion)
         couples.append((ctrl.name, gradient, owned_uri(em, f"moment-{ctrl.name}", handler)))
     for axis in axes:
         direction_node = declared_uri(f"direction-moment-{ctrl.name}-ang-{axis}", ctrl)
@@ -247,7 +257,13 @@ def emit_solver_interfaces(
                 em.graph.add((torque_node, RDF.type, rdf_type))
             em.graph.add((torque_node, QUDT_SCHEMA.hasQuantityKind, QUDT_QKIND.Torque))
             em.graph.add((torque_node, QUDT_SCHEMA.unit, QUDT_UNIT["N-M"]))
-            joint_node = owned_uri(em, geo_prop(qty.props, "joint"), qty)
+            joint = geo_prop(qty.props, "joint")
+            if joint is None:
+                raise TextXSemanticError(
+                    f"'{qty.name}' states no 'joint' -- controller '{ctrl.name}' commands a torque at it",
+                    **get_location(qty),
+                )
+            joint_node = owned_uri(em, joint, qty)
             em.graph.add((torque_node, KC_STAT["of-joint"], joint_node))
             spec_node = declared_uri(f"jf-spec-{ctrl.name}", ctrl)
             em.graph.add((spec_node, RDF.type, SLV.JointForceSpecification))

@@ -63,6 +63,8 @@ from motion_spec_dsl.classes.context import (
     op_tree,
     path_pose_endpoints,
     pose_frame_names,
+    seen_by_frame,
+    stated_pose_frames,
 )
 from motion_spec_dsl.classes.coordinates import (
     AccelerationTwistCoordinate,
@@ -92,10 +94,10 @@ from motion_spec_dsl.rdf.expressions import (
 from motion_spec_dsl.rdf.geometry import (
     emit_angle_normalization,
     emit_combined_pose_coordinate,
-    emit_declared_pose_frame_metadata,
     emit_direction_coordinate,
     emit_geom_relation,
     emit_orientation_type,
+    emit_pose_frames,
     emit_snapshot_geometry_metadata,
     emit_wrench_coordinate,
     frame_origin,
@@ -210,12 +212,7 @@ def emit_world_quantities(em: Emission, world_qtys: dict[str, WorldQuantity]) ->
             em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
             em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.M))
             em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
-            of_node, wrt_node, seen_by_node = (owned_uri(em, name, qty) for name in pose_frame_names(qty))
-            em.frame_coords[node] = (of_node, wrt_node, seen_by_node)
-            pose_relation = emit_geom_relation(
-                em, node, "pose", of_node, wrt_node, seen_by_node, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
-            )
-            emit_combined_pose_coordinate(em, node, pose_relation)
+            emit_combined_pose_coordinate(em, node, emit_pose_frames(em, node, stated_pose_frames(qty), qty))
             continue
         if qty.type == WorldQuantityType.Wrench:
             ft_sensor = geo_prop_value(props, "ft-sensor")
@@ -232,11 +229,18 @@ def emit_world_quantities(em: Emission, world_qtys: dict[str, WorldQuantity]) ->
             )
             em.graph.add((reference_point, RDF.type, GEOM_ENT.Point))
             acts_on = geo_prop(props, "of")
+            seen_by = geo_prop(props, "as-seen-by") or sensor_frame
+            if seen_by is None:
+                raise TextXSemanticError(
+                    f"wrench '{qty.name}' states no 'as-seen-by' and no 'ft-sensor' -- its "
+                    "coordinates need a frame",
+                    **get_location(qty),
+                )
             emit_wrench_coordinate(
                 em,
                 node,
                 reference_point,
-                owned_uri(em, geo_prop(props, "as-seen-by") or sensor_frame, qty),
+                owned_uri(em, seen_by, qty),
                 owned_uri(em, acts_on, qty) if acts_on else None,
             )
             if ft_sensor is not None:
@@ -304,7 +308,7 @@ def emit_context_composite_metadata(em: Emission, node: URIRef, quantity: Contex
         em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
         em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.M))
         em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
-        emit_combined_pose_coordinate(em, node, emit_declared_pose_frame_metadata(em, node, quantity))
+        emit_combined_pose_coordinate(em, node, emit_pose_frames(em, node, stated_pose_frames(quantity), quantity))
         return
     props, owner = quantity.props, quantity
     if props is None and isinstance(quantity.value, (SnapshotValue, ReferenceValue)):
@@ -320,11 +324,18 @@ def emit_context_composite_metadata(em: Emission, node: URIRef, quantity: Contex
         )
         em.graph.add((reference_point, RDF.type, GEOM_ENT.Point))
         acts_on = geo_prop(props, "of")
+        seen_by = geo_prop(props, "as-seen-by")
+        if seen_by is None:
+            raise TextXSemanticError(
+                f"wrench '{quantity.name}' states no 'as-seen-by', itself or through its source -- "
+                "its coordinates need a frame",
+                **get_location(quantity),
+            )
         emit_wrench_coordinate(
             em,
             node,
             reference_point,
-            owned_uri(em, geo_prop(props, "as-seen-by"), owner),
+            owned_uri(em, seen_by, owner),
             owned_uri(em, acts_on, owner) if acts_on else None,
         )
         return
@@ -497,19 +508,14 @@ def emit_context_quantities(
             elif value_kind == URI_GEOM_TYPE_POSE:
                 em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
                 em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
-                pose_relation = emit_declared_pose_frame_metadata(em, reference, quantity)
-                if pose_relation is None:
-                    endpoint, frames = next(
-                        (endpoint, frames)
+                frames, owner = pose_frame_names(quantity), quantity
+                if frames is None:
+                    frames, owner = next(
+                        (endpoint_frames, endpoint)
                         for endpoint in path_pose_endpoints(quantity)
-                        if (frames := pose_frame_names(endpoint)) is not None
+                        if (endpoint_frames := pose_frame_names(endpoint)) is not None
                     )
-                    frame_nodes = tuple(owned_uri(em, name, endpoint) for name in frames)
-                    em.frame_coords[reference] = frame_nodes
-                    pose_relation = emit_geom_relation(
-                        em, reference, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
-                    )
-                emit_combined_pose_coordinate(em, reference, pose_relation)
+                emit_combined_pose_coordinate(em, reference, emit_pose_frames(em, reference, frames, owner))
             path_node = path_geometry_node(quantity)
             em.graph.add((path_node, RDF.type, GEOM_PATH.Path))
             em.graph.add((path_node, RDF.type, path_type))
@@ -519,16 +525,25 @@ def emit_context_quantities(
                 em.graph.add((path_node, GEOM_PATH.form, GEOM_PATH[value.figure8.form]))
             continue
         if quantity.type == QuantityType.Direction:
-            as_seen_by_name = geo_prop(quantity.props, "as-seen-by") or geo_prop(quantity.props, "wrt")
-            as_seen_by = owned_uri(em, as_seen_by_name, quantity)
+            as_seen_by = owned_uri(em, seen_by_frame(quantity), quantity)
             em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
             em.graph.add((node, RDF.type, GEOM_ENT.UnitVector))
             if not isinstance(value, DirectionBetween):
-                vector = tuple(float(e.value) for e in value.coords.values) if isinstance(value, VectorXYZ) else None
+                vector = None
+                if isinstance(value, VectorXYZ):
+                    x, y, z = (float(element.value) for element in value.coords.values)
+                    vector = (x, y, z)
                 emit_direction_coordinate(em, node, as_seen_by, vector)
                 continue
             emit_direction_coordinate(em, node, as_seen_by)
-            pose = existing_world_pose(world_qtys, str(value.to_frame.uri), str(value.from_frame.uri))
+            to_frame, from_frame = str(value.to_frame.uri), str(value.from_frame.uri)
+            pose = existing_world_pose(world_qtys, to_frame, from_frame)
+            if pose is None:
+                raise TextXSemanticError(
+                    f"direction '{quantity.name}' points from '{from_frame}' to '{to_frame}' -- no "
+                    "world pose of the one wrt the other is declared, and the direction reads it at runtime",
+                    **get_location(quantity),
+                )
             op_node = declared_uri("compute-direction", quantity)
             em.graph.add((op_node, RDF.type, GEOM_OP.PoseToDirection))
             em.graph.add((op_node, GEOM_OP.pose, URIRef(pose.uri)))
@@ -569,9 +584,16 @@ def emit_context_quantities(
             em.graph.add((node, RDF.type, URI_GEOM_TYPE_VECTOR_XYZ))
             em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
             em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS["m"].iri))
+            if em.config_resource is None:
+                raise TextXSemanticError(
+                    f"'{quantity.name}' reads '[config.{value.key}]' -- no execution context names "
+                    "the config file it is read from",
+                    **get_location(quantity),
+                )
             em.graph.add((node, PROV.wasDerivedFrom, em.config_resource))
             em.graph.add((node, SDO.identifier, Literal(value.key)))
-            pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
+            frames = pose_frame_names(quantity)
+            pose_relation = emit_pose_frames(em, node, frames, quantity) if frames is not None else None
             emit_pose_parts(em, node, quantity, pose_relation, None)
             continue
         if isinstance(value, PoseCoordinate):
@@ -581,14 +603,17 @@ def emit_context_quantities(
             em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[position.unit or "m"].iri))
             angle_unit = orientation.euler.unit if orientation.euler is not None else "rad"
             em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[angle_unit].iri))
-            pose_relation = emit_declared_pose_frame_metadata(em, node, quantity)
-            if pose_relation is None:
-                frames = pose_frame_source(quantity, constraints, world_qtys)
-                frame_nodes = tuple(owned_uri(em, name, frames[1]) for name in frames[0])
-                em.frame_coords[node] = frame_nodes
-                pose_relation = emit_geom_relation(
-                    em, node, "pose", *frame_nodes, (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH)
-                )
+            frames, owner = pose_frame_names(quantity), quantity
+            if frames is None:
+                source = pose_frame_source(quantity, constraints, world_qtys)
+                if source is None:
+                    raise TextXSemanticError(
+                        f"pose '{quantity.name}' states no 'of' or no 'wrt', and no path, base, "
+                        "reference or compared world pose states them -- state its frames",
+                        **get_location(quantity),
+                    )
+                frames, owner = source
+            pose_relation = emit_pose_frames(em, node, frames, owner)
             position_node, orientation_node = emit_pose_parts(em, node, quantity, pose_relation, orientation)
             if position.ref is not None:
                 position_ref = emit_context_ref_node(em, position.ref, quantity, "position")
@@ -613,7 +638,7 @@ def emit_context_quantities(
                 relative = orientation.relative
                 base = relative.base.quantity
                 base_node = URIRef(base.resolved.uri)
-                of_frame, _wrt_frame, base_as_seen_by = pose_frame_names(base)
+                of_frame, _wrt_frame, base_as_seen_by = stated_pose_frames(base)
                 of_frame_node = owned_uri(em, of_frame, base)
                 base_as_seen_by_node = owned_uri(em, base_as_seen_by, base)
                 # the backend reads the composed rotation off the frame
@@ -728,7 +753,7 @@ def emit_context_quantities(
             emit_after_event_schedule(em, URIRef(f"{node}-schedule"), node, value.trigger)
             em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
             if quantity.type == QuantityType.Pose:
-                emit_declared_pose_frame_metadata(em, node, quantity)
+                emit_pose_frames(em, node, stated_pose_frames(quantity), quantity)
             elif quantity.type == QuantityType.Position:
                 emit_snapshot_geometry_metadata(em, node, quantity)
             continue

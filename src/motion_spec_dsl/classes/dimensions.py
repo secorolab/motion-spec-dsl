@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from motion_spec_dsl.classes.context import (
     JOINT_SCALAR_TYPES,
+    ContextDeclarationType,
     ContextQuantity,
     ContextRef,
     QOpNode,
@@ -60,7 +61,7 @@ VECTOR_PRIORITY = (
     QuantityType.Torque,
     QuantityType.Mass,
 )
-VECTOR_QUANTITY_TYPE: dict[Vector, QuantityType] = {
+VECTOR_QUANTITY_TYPE: dict[tuple[int, ...], QuantityType] = {
     DIMENSION_VECTOR[qty_type]: qty_type for qty_type in VECTOR_PRIORITY
 }
 
@@ -74,7 +75,7 @@ UNSUPPORTED_CONTEXT_TYPES = {
     QuantityType.FreeVector,
 }
 
-VECTOR_COMPONENT_TYPE: dict[QuantityType, QuantityType] = {
+VECTOR_COMPONENT_TYPE: dict[ContextDeclarationType, QuantityType] = {
     QuantityType.Direction: QuantityType.Dimensionless,
     QuantityType.FreeVector: QuantityType.Dimensionless,
     QuantityType.Position: QuantityType.Distance,
@@ -181,7 +182,7 @@ def infer(expr) -> QuantityType:
                     "they are different kinds of quantity",
                     node,
                 )
-        return first if geometry else VECTOR_QUANTITY_TYPE[first_vector]
+        return first if geometry else VECTOR_QUANTITY_TYPE[DIMENSION_VECTOR[first]]
     divisor = node.operands[-1]
     if (
         node.op == "divide"

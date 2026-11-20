@@ -42,7 +42,7 @@ from motion_spec_dsl.classes.motion_spec import (
 )
 from motion_spec_dsl.classes.path import AdmittanceSpec, ProfileSpec
 
-COMMAND_TYPES = {
+COMMAND_TYPES: dict[str | None, QuantityType] = {
     SubSpace.LinVel: QuantityType.LinearVelocity,
     SubSpace.Position: QuantityType.LinearVelocity,
     SubSpace.AngVel: QuantityType.AngularVelocity,

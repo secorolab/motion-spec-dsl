@@ -19,9 +19,9 @@ from rdflib.namespace import RDF, XSD, Namespace
 from rdflib.term import Literal, URIRef
 from textx.scoping import get_included_models
 
-from motion_spec_dsl.classes.constraint_handler import ConstraintHandler
+from motion_spec_dsl.classes.constraint_handler import ConstraintHandler, ControllerEntry
 from motion_spec_dsl.classes.constraints import ConstraintSpecification
-from motion_spec_dsl.classes.context import ContextQuantity, QuantityType
+from motion_spec_dsl.classes.context import ContextQuantity, QuantityType, WorldQuantity
 from motion_spec_dsl.classes.motion_spec import Model, ToleranceDefaults
 from motion_spec_dsl.classes.units import QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.rdf.model import GRAPH_BINDINGS, QKIND_PREFIXES, SCALAR_UNIT
@@ -48,7 +48,7 @@ class Emission:
             for entry in spec.defaults
         }
         self.plans: dict[ConstraintSpecification, Any] = {}
-        self.derived_scalars: dict[Any, Any] = {}
+        self.derived_scalars: dict[ContextQuantity, WorldQuantity] = {}
         self.derived_specs: dict[Any, ConstraintSpecification] = {}
         self.derived_scalar_declarations: list[tuple[Any, URIRef]] = []
         self.frame_coords: dict[URIRef, tuple[URIRef, URIRef, URIRef]] = {}
@@ -56,8 +56,8 @@ class Emission:
         self.component_relations: dict[tuple[URIRef, str], URIRef] = {}
         self.component_views: dict[tuple[URIRef, str], URIRef] = {}
         self.config_resource: URIRef | None = None
-        self.controller_by_spec: dict[ConstraintSpecification, Any] = {}
-        self.profiled_controller_by_spec: dict[ConstraintSpecification, Any] = {}
+        self.controller_by_spec: dict[ConstraintSpecification, ControllerEntry] = {}
+        self.profiled_controller_by_spec: dict[ConstraintSpecification, ControllerEntry] = {}
         self.reference_plans: dict[Any, Any] = {}
         self.constraint_quantities: dict[ConstraintSpecification, URIRef] = {}
         self.driven_quantities: set[Any] = set()

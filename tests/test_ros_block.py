@@ -23,8 +23,7 @@ from support import (
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
-from motion_spec_dsl.rdf.model import CSTR, ROS
-from motion_spec_dsl.vocab import GEOM_REL, QUDT_SCHEMA, SENSORS
+from motion_spec_dsl.vocab import CSTR, GEOM_REL, QUDT_SCHEMA, ROS, SENSORS
 
 
 def test_the_answer_states_its_status_and_its_result_fields() -> None:

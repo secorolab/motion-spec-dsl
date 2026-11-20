@@ -11,7 +11,7 @@ from pathlib import Path
 from rdf_utils.models.prov import capture_file_prov, create_pkg_bundle, load_transformation_prov
 from rdf_utils.models.textx import add_model_prov
 from rdflib import Dataset, Graph, URIRef
-from textx import get_model
+from textx import get_location
 
 from motion_spec_dsl.classes.motion_spec import ExecutionContext, Model
 
@@ -32,7 +32,7 @@ def record_generation(document: Dataset, model: Model, graph_id: URIRef, started
     sources = add_model_prov(bundle, model, roots=roots)
     for spec in model.specs:
         if isinstance(spec, ExecutionContext) and spec.config:
-            config = Path(get_model(spec)._tx_filename).parent / Path(spec.config).expanduser()
+            config = Path(get_location(spec)["filename"]).parent / Path(spec.config).expanduser()
             sources.add(capture_file_prov(bundle, config, roots=roots))
     load_transformation_prov(
         bundle, sources, [graph_id], info.purl, started=started, ended=datetime.now(UTC)
