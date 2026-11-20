@@ -13,14 +13,12 @@ from pathlib import Path
 
 from rdf_utils import DatasetFormat
 from rdf_utils.constraints import check_shacl_constraints
-from rdf_utils.models.prov import capture_file_prov, create_pkg_bundle, load_transformation_prov
+from rdf_utils.models.prov import add_agent, create_pkg_bundle, get_py_pkg_info, load_pkg_prov
 from rdf_utils.models.textx import record_model_to_graph
 from rdf_utils.namespace import URL_MM_PROV_EXT_SHACL, URL_MM_PROV_SHACL
 from rdf_utils.resolver import install_resolver
-from rdflib import PROV, TIME, Dataset, URIRef
-from textx import get_location
+from rdflib import PROV, Dataset, URIRef
 
-from motion_spec_dsl.classes.motion_spec import ExecutionContext
 from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
 from motion_spec_dsl.vocab import SHAPES
 
@@ -81,21 +79,12 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     bundle_id, info = create_pkg_bundle(document, "motion_spec_dsl")
     graph_id = record_model_to_graph(model, document, bundle_id, info.purl, create_motion_spec_model_graph)
     bundle = document.graph(bundle_id)
-    roots: dict[Path, URIRef] = {}
-    configs = {
-        capture_file_prov(
-            bundle, Path(get_location(spec)["filename"]).parent / Path(spec.config).expanduser(), roots=roots
-        )
-        for spec in model.specs
-        if isinstance(spec, ExecutionContext) and spec.config
-    }
-    activity = bundle.value(graph_id, PROV.wasGeneratedBy)
-    started = bundle.value(activity, TIME.hasBeginning)
-    ended = bundle.value(activity, TIME.hasEnd)
-    assert isinstance(activity, URIRef) and isinstance(started, URIRef) and isinstance(ended, URIRef)
-    load_transformation_prov(
-        bundle, configs, [graph_id], info.purl, activity_id=activity, started=started, ended=ended
-    )
+    # scene-dsl's model processor and scope provider build the scene part of the model
+    scene_dsl = get_py_pkg_info("scene_dsl")
+    load_pkg_prov(bundle, scene_dsl)
+    add_agent(bundle, scene_dsl.purl, (), acted_on_behalf_of=info.purl)
+    for activity in bundle.objects(graph_id, PROV.wasGeneratedBy):
+        bundle.add((activity, PROV.wasAssociatedWith, scene_dsl.purl))
     path.parent.mkdir(parents=True, exist_ok=True)
     terms = {term for triple in document.graph(graph_id) for term in triple if isinstance(term, URIRef)}
     shapes = {

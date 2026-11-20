@@ -11,7 +11,7 @@ from typing import Any
 
 from rdf_utils.models.prov import add_file_entity, resolve_location
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
-from rdflib.namespace import PROV, RDF, RDFS, SDO, SSN
+from rdflib.namespace import RDF, RDFS, SDO, SSN
 from rdflib.term import Literal, URIRef
 from textx import get_location
 
@@ -94,7 +94,7 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
             declared_in = add_file_entity(em.graph, None, get_location(context)["filename"])
             root = resolve_location(em.graph, declared_in)
         config = add_file_entity(em.graph, root, path)
-        em.graph.add((node, PROV.wasDerivedFrom, config))
+        em.graph.add((node, EXEC["has-config"], config))
         em.config_resource = config
     if is_simulation:
         simulator = context.namespace[context.platform.name.lower()]
