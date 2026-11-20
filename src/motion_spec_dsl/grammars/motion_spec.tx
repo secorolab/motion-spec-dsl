@@ -17,7 +17,9 @@ GuardedMotion:
         ("description" ":" description=STRING)?
         "context"  "{" context*=MotionContextItem[","] "}"
         detects*=DetectDecl
-        sections+=ConstraintSection
+        &"when" sections=ConstraintSection
+        &"while" sections=ConstraintSection
+        &"until" sections=ConstraintSection
     "}"
 ;
 
@@ -36,7 +38,7 @@ SceneObjRef: "<" ref=[scene.Frame|FQN] ">" ;
 
 ConstraintSection:
       kind="when" (logic=SectionLogic)? "{" constraints*=ConstraintItem[","]? "}"
-    | kind="while" "{" constraints*=ConstraintItem[","]? "}"
+    | kind="while" "{" constraints+=ConstraintItem[","] "}"
     | kind="until" (logic=SectionLogic)? "{" constraints*=UntilItem[","]? "}"
 ;
 

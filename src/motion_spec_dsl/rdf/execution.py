@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from itertools import chain
 from pathlib import Path
+from typing import Any
 
 from rdf_utils.models.prov import add_file_entity
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
@@ -15,7 +16,7 @@ from rdflib.term import Literal, URIRef
 from textx import get_model
 
 from motion_spec_dsl.classes.motion_spec import ExecutionContext
-from motion_spec_dsl.classes.ros import RosActionServerDecl, RosStandingPub, RosSubscriptionDecl
+from motion_spec_dsl.classes.ros import RosActionServerDecl, RosSubscriptionDecl
 from motion_spec_dsl.classes.units import DSL_UNITS
 from motion_spec_dsl.rdf.emission import Emission, emit_scalar_quantity
 from motion_spec_dsl.rdf.geometry import view_node
@@ -50,7 +51,7 @@ def emit_ros_subscription(em: Emission, subscription: RosSubscriptionDecl) -> No
         em.graph.add((node, SOSA.hasFeatureOfInterest, URIRef(str(target.ref.uri))))
 
 
-def emit_ros_standing_pub(em: Emission, standing: RosStandingPub) -> None:
+def emit_ros_standing_pub(em: Emission, standing: Any) -> None:
     """A topic published for the whole run at its rate, held by the execution context, not a motion."""
     topic_uri = standing.topic.uri
     node = URIRef(topic_uri)

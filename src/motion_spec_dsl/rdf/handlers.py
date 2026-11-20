@@ -10,12 +10,13 @@ from typing import Any
 from rdf_utils.namespace import NS_MM_QUDT_QTY
 from rdflib.namespace import PROV, RDF, RDFS, XSD
 from rdflib.term import Literal, URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
     ConstraintHandler,
     ControllerAlias,
     ControllerType,
-    SaturationSpec,
     SerialChainSolver,
     UntilMonitorRef,
     WhenMonitorRef,
@@ -31,12 +32,16 @@ from motion_spec_dsl.classes.constraints import (
     view_form,
 )
 from motion_spec_dsl.classes.context import (
+    ContextQuantity,
     ContextQuantityAlias,
+    QOpNode,
     QuantityType,
+    ReferenceValue,
     WorldQuantity,
     WorldQuantityAlias,
     WorldQuantityType,
     geo_prop,
+    op_tree,
 )
 from motion_spec_dsl.classes.controller_semantics import (
     ANGULAR_SUBSPACES,
@@ -44,9 +49,13 @@ from motion_spec_dsl.classes.controller_semantics import (
     controller_command_record,
     controller_solver,
 )
-from motion_spec_dsl.classes.motion_spec import ConstraintSection, GuardedMotion
+from motion_spec_dsl.classes.motion_spec import (
+    ConstraintSection,
+    ContextDeclReference,
+    GuardedMotion,
+)
 from motion_spec_dsl.classes.units import DSL_UNITS
-from motion_spec_dsl.classes.views import constraint_kind
+from motion_spec_dsl.classes.views import constraint_kind, leaf_gradient
 from motion_spec_dsl.rdf.common import alignment_id, constraint_scalar_id
 from motion_spec_dsl.rdf.constraints import (
     duration_node,
@@ -91,6 +100,7 @@ from motion_spec_dsl.rdf_parser.vocab import (
 )
 
 POSE_COMMAND_SUBSPACES = {"pose", "position", "orientation", "distance", "rotation"}
+LINEAR_SUBSPACES = {"position", "distance", "linear", "linear-velocity"}
 
 
 def evaluator_id(spec: ConstraintSpecification) -> str:
@@ -101,6 +111,28 @@ def evaluator_id(spec: ConstraintSpecification) -> str:
     if section is None:
         return f"eval-{spec.name}"
     return f"eval-{section.parent.name}-{section.kind}-{spec.name}"
+
+
+def moved_leaves(node, world: dict) -> list:
+    """Every leaf of NODE the motion moves, with the (frame, half) it moves along."""
+    if isinstance(node, QOpNode):
+        return [moved for operand in node.operands for moved in moved_leaves(operand, world)]
+    gradient = leaf_gradient(node, world)
+    return [] if gradient is None else [(node, gradient)]
+
+
+def check_divisors(node, spec, location, world: dict) -> None:
+    """Reject a division of SPEC's expression by a term the motion moves."""
+    if not isinstance(node, QOpNode):
+        return
+    if node.op == "divide" and moved_leaves(node.operands[1], world):
+        raise TextXSemanticError(
+            f"constraint '{spec.name}' divides by a term the motion moves -- the expression has "
+            "no value where that term crosses zero; a monitor accepts it",
+            **location,
+        )
+    for operand in node.operands:
+        check_divisors(operand, spec, location, world)
 
 
 def error_scalar(em: Emission, spec: ConstraintSpecification, world_qtys: dict) -> tuple[Any, str | None, Any]:
@@ -117,7 +149,7 @@ def error_scalar(em: Emission, spec: ConstraintSpecification, world_qtys: dict) 
 
 
 def emit_saturation(
-    em: Emission, owner_node: URIRef, node: URIRef, saturation: SaturationSpec, signal: URIRef, owner: Any
+    em: Emission, owner_node: URIRef, node: URIRef, saturation: Any, signal: URIRef, owner: Any
 ) -> None:
     """A saturation clamping SIGNAL in place, to a magnitude or to a lower and upper bound."""
     em.graph.add((node, RDF.type, ALGO_EXT.Saturation))
@@ -189,6 +221,26 @@ def emit_constraint_handler(
 ) -> None:
     """A handler: its controllers, monitors, evaluators, event loop and perturbations."""
     handler_node = URIRef(handler.uri)
+    for ctx in handler.context:
+        ctx = ctx.ref if isinstance(ctx, ContextDeclReference) else ctx
+        if ctx.name not in ("world", "spec"):
+            raise TextXSemanticError(
+                f"handler '{handler.name}' declares a '{ctx.name}' context -- a handler adds "
+                "world and spec quantities only",
+                **get_location(handler),
+            )
+    if motion.while_.constraints and not (handler.controllers or handler.monitors):
+        raise TextXSemanticError(
+            f"handler '{handler.name}' has neither controllers nor monitors -- motion "
+            f"'{motion.name}' holds while constraints",
+            **get_location(handler),
+        )
+    items = [item for section in motion.sections for item in section.constraints]
+    assembled = {
+        item.constraint if isinstance(item, ConstraintAlias) else item for item in flatten_constraint_items(items)
+    }
+    assembled |= {item for item in items if isinstance(item, ConstraintGroup)}
+    driven = set()
     em.graph.add((handler_node, RDF.type, CSTR_HDL.ConstraintHandler))
     emit_context_members(em, handler_node, handler)
     em.graph.add((handler_node, APP.order, Literal(handler_order)))
@@ -205,11 +257,67 @@ def emit_constraint_handler(
         spec = ctrl.params.constraint.constraint
         if spec.disabled:
             continue
+        location = get_location(item)
+        if spec not in assembled:
+            raise TextXSemanticError(
+                f"controller '{item.name}' drives '{ctrl.params.constraint}' -- "
+                f"motion '{motion.name}' of handler '{handler.name}' does not assemble it",
+                **location,
+            )
         claimed.add(spec.uri)
         qty, along_id, _scalar_t = error_scalar(em, spec, world_qtys)
         quantityless = qty is None and along_id is None
         subspace = None if quantityless else constraint_view_subspace(spec)
         command = controller_command_record(ctrl)
+        if command.view_subspace in LINEAR_SUBSPACES and ctrl.command_type == QuantityType.Torque:
+            raise TextXSemanticError(
+                f"controller '{ctrl.name}' commands a moment on the linear subspace of "
+                f"'{spec.name}' -- a linear constraint commands a force ('as force')",
+                **location,
+            )
+        view_quantity = spec.view.quantity
+        if isinstance(view_quantity, ContextQuantityAlias):
+            view_quantity = view_quantity.ref
+        if spec.view.expr is not None:
+            tree = op_tree(spec.view.expr)
+        elif isinstance(view_quantity, ContextQuantity) and isinstance(view_quantity.value, ReferenceValue):
+            tree = op_tree(view_quantity.value.expr)
+        else:
+            tree = None
+        if tree is not None:
+            moved = moved_leaves(tree, world_qtys)
+            check_divisors(tree, spec, get_location(ctrl), world_qtys)
+            frames = {frame for _leaf, (frame, _half) in moved}
+            if len(frames) > 1:
+                raise TextXSemanticError(
+                    f"constraint '{spec.name}' combines terms moving in different frames "
+                    f"({', '.join(str(frame) for frame in frames)}) -- the gradient is one vector in one frame",
+                    **get_location(ctrl),
+                )
+            halves = {half for _leaf, (_frame, half) in moved}
+            if len(halves) > 1:
+                raise TextXSemanticError(
+                    f"constraint '{spec.name}' spans the linear and the angular half -- one solver "
+                    "row carries one of them, so split it into one constraint per half",
+                    **get_location(ctrl),
+                )
+            if (command.is_force_command and halves == {"angular"}) or (
+                command.is_moment_command and halves == {"linear"}
+            ):
+                raise TextXSemanticError(
+                    f"controller '{ctrl.name}' commands a "
+                    f"{'force' if command.is_force_command else 'moment'} along the "
+                    f"{next(iter(halves))} half of '{spec.name}' -- a force pushes along a line "
+                    "and a moment turns about an axis",
+                    **get_location(ctrl),
+                )
+        per_joint = isinstance(ctrl.params.stiffness, dict) or isinstance(ctrl.params.damping, dict)
+        if per_joint and not command.is_joint_impedance_command:
+            raise TextXSemanticError(
+                f"controller '{ctrl.name}' states gains per joint -- only an impedance "
+                "through 'ipk' acts on joints",
+                **location,
+            )
         ctrl_node = URIRef(ctrl.uri)
         em.graph.add((ctrl_node, RDF.type, CSTR_HDL.Controller))
         command_type = ctrl.command_type
@@ -261,6 +369,39 @@ def emit_constraint_handler(
                 derivative_node = URIRef(derivative.quantity.uri)
             em.graph.add((ctrl_node, CSTR_HDL["measured-velocity"], derivative_node))
         solver = controller_solver(handler, ctrl)
+        algorithm = solver.algorithm if isinstance(solver, SerialChainSolver) else None
+        if algorithm == "IVK" and (
+            ctrl.type == ControllerType.Impedance
+            or ctrl.command_type in (QuantityType.Force, QuantityType.Torque)
+            or command.is_force_command
+            or command.is_moment_command
+            or command.is_posture_torque_command
+        ):
+            raise TextXSemanticError(
+                f"controller '{ctrl.name}' routes a force, torque or impedance through "
+                f"'{solver.name}' (IVK) -- it takes velocities from pid, feed-forward or admittance",
+                **location,
+            )
+        if algorithm == "IPK":
+            if not command.is_joint_impedance_command:
+                raise TextXSemanticError(
+                    f"controller '{ctrl.name}' routes through '{solver.name}' (IPK) -- it takes "
+                    "an impedance controller or none",
+                    **location,
+                )
+            if solver in driven:
+                raise TextXSemanticError(
+                    f"handler '{handler.name}' routes two impedance controllers through "
+                    f"'{solver.name}' -- one joint impedance per chain",
+                    **location,
+                )
+            driven.add(solver)
+            if params.stiffness is None or params.damping is None:
+                raise TextXSemanticError(
+                    f"impedance controller '{ctrl.name}' through '{solver.name}' needs both "
+                    "stiffness and damping",
+                    **location,
+                )
         if solver is not None:
             em.graph.add((ctrl_node, CSTR_HDL_EXT.solver, owned_uri(em, f"{solver.name}-{handler.name}", handler)))
         if params.output_saturation is not None:
@@ -424,6 +565,36 @@ def emit_constraint_handler(
             em.graph.add((monitor_node, RDF.type, CSTR_HDL.LevelTriggeredMonitor))
             em.graph.add((monitor_node, CSTR_HDL.flag, signal_node))
         em.graph.add((handler_node, CSTR_HDL.monitors, monitor_node))
+    individual = [
+        monitor for monitor in handler.monitors if not isinstance(monitor.constraint, (UntilMonitorRef, WhenMonitorRef))
+    ]
+    until_items = [
+        item.constraint if isinstance(item, ConstraintAlias) else item
+        for item in flatten_constraint_items(motion.until.constraints)
+    ]
+    if until_items and not any(isinstance(monitor.constraint, UntilMonitorRef) for monitor in handler.monitors):
+        monitored = set()
+        for monitor in individual:
+            target = monitor.constraint.constraint
+            if isinstance(target, ConstraintGroup):
+                monitored |= {item.constraint if isinstance(item, ConstraintAlias) else item for item in target.constraints}
+            else:
+                monitored.add(target)
+        missing = [item.name for item in until_items if item not in monitored]
+        if missing:
+            raise TextXSemanticError(
+                f"handler '{handler.name}' leaves until constraints unmonitored: {', '.join(missing)}",
+                **get_location(handler),
+            )
+    if not any(isinstance(monitor.constraint, WhenMonitorRef) for monitor in handler.monitors):
+        monitored = {monitor.constraint.constraint for monitor in individual}
+        for item in flatten_constraint_items(motion.when.constraints):
+            constraint = item.constraint if isinstance(item, ConstraintAlias) else item
+            if constraint not in monitored:
+                raise TextXSemanticError(
+                    f"handler '{handler.name}' leaves when constraint '{constraint.name}' unmonitored",
+                    **get_location(constraint),
+                )
     for item in flatten_constraint_items(motion.while_.constraints):
         spec = item.constraint if isinstance(item, ConstraintAlias) else item
         if spec.disabled or spec.uri in claimed:
@@ -431,6 +602,21 @@ def emit_constraint_handler(
         error_node = constraint_error_node(em, spec, motion, world_qtys, seen_error_ids, error_ids)
         emit_error_evaluator(em, handler_node, spec, error_node, seen_eval_ids)
     for perturbation in handler.perturbations:
+        slots = [
+            (perturbation.force, QuantityType.Force, "force magnitude"),
+            (perturbation.moment, QuantityType.Torque, "torque magnitude"),
+            (perturbation.duration, QuantityType.Duration, "window"),
+        ]
+        for ref, expected, role in slots:
+            quantity = ref.quantity if ref is not None else None
+            if isinstance(quantity, ContextQuantityAlias):
+                quantity = quantity.ref
+            if isinstance(quantity, ContextQuantity) and quantity.type != expected:
+                raise TextXSemanticError(
+                    f"perturbation '{perturbation.name}' names '{quantity.name}' "
+                    f"({quantity.type}) as its {role} -- it must be a {expected}",
+                    **get_location(perturbation),
+                )
         node = URIRef(perturbation.uri)
         em.graph.add((node, RDF.type, SIM.Perturbation))
         em.graph.add((node, PROV.wasDerivedFrom, handler_node))

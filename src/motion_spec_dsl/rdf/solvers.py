@@ -10,6 +10,8 @@ from typing import Any
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import PROV, RDF, XSD
 from rdflib.term import Literal, URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
     CommandForwardingSolver,
@@ -111,7 +113,13 @@ def emit_force_command_wrench(
         elif axis is not None:
             emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         else:
-            direction_node = owned_uri(em, gradient_scalar_id(qty, spec), motion)
+            gradient = gradient_scalar_id(qty, spec)
+            if gradient is None and view_form(spec) != ViewForm.DistanceBetween:
+                raise TextXSemanticError(
+                    f"force controller '{ctrl.name}' has no line of action -- it needs an axis or a distance",
+                    **get_location(ctrl),
+                )
+            direction_node = owned_uri(em, gradient, motion)
         of_name = geo_prop(qty.props, "of")
         point_node = owned_uri(em, of_name, qty) if of_name is not None else as_seen_by
     position_node = declared_uri(f"position-force-{ctrl.name}", ctrl)
@@ -325,8 +333,7 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
                 else:
                     component = Literal(float(element.value), datatype=XSD.double)
                 em.graph.add((gravity_node, GEOM_COORD[label], component))
-            em.graph.remove((gravity_node, QUDT_SCHEMA.unit, None))
-            em.graph.add((gravity_node, QUDT_SCHEMA.unit, DSL_UNITS[gravity.unit].iri))
+            em.graph.set((gravity_node, QUDT_SCHEMA.unit, DSL_UNITS[gravity.unit].iri))
             em.graph.add((solver_node, SLV.gravity, gravity_node))
         for entry in solver.limits.entries if solver.limits is not None else []:
             signal = owned_uri(em, f"torque-output-{solver.name}", handler)

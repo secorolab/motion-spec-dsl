@@ -3,40 +3,18 @@
 
 from __future__ import annotations
 
+from rdf_utils.models.textx import IHasParent
 from rdflib import Namespace, URIRef
 
 
-class IHasNamespaceDeclare:
-    """Root of a namespace: everything below it mints IRIs under `ns`."""
-
-    def __init__(self, **kwargs) -> None:
-        self.parent = kwargs.get("parent")
-        if self.parent is None:
-            raise ValueError(f"'parent' not handled for type '{self.__class__.__name__}'")
-        self.ns = kwargs.get("ns")
-        if self.ns is None:
-            raise ValueError("a namespace declaration requires 'ns'")
-        self.ns_prefix = self.ns.name
-        self.name = kwargs.get("name")
-        if self.name is None:
-            raise ValueError("a namespace declaration requires 'name'")
-        self.namespace = Namespace(self.ns.uri)
-        self.uri = self.namespace[self.name]
-
-    def __str__(self) -> str:
-        return f"<({self.__class__.__name__}) {self.ns_prefix}:{self.name}>"
-
-
-class NamedNamespaceObject:
+class NamedNamespaceObject(IHasParent):
     """A named DSL object whose IRI is its parent's namespace plus its parent's and its own name."""
 
     # aliases may read this before textX init
     _uri: URIRef | None = None
 
     def __init__(self, parent, name: str) -> None:
-        if parent is None:
-            raise ValueError(f"'parent' not handled for type '{self.__class__.__name__}'")
-        self.parent = parent
+        super().__init__(parent=parent)
         self.name = name
 
     @property

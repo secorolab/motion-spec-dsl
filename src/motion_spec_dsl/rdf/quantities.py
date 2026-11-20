@@ -38,6 +38,8 @@ from rdflib.namespace import PROV, RDF, SDO, XSD
 from rdflib.term import Literal, URIRef
 from scene_dsl.classes.distrib import DistributionRef
 from scene_dsl.rdf.distrib import add_sampled_quantity
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.context import (
     ConfigValue,
@@ -45,7 +47,6 @@ from motion_spec_dsl.classes.context import (
     ContextQuantityAlias,
     DerivedScalarValue,
     DirectionBetween,
-    GeometricPropKey,
     Measure,
     QOpNode,
     QuantityType,
@@ -69,6 +70,7 @@ from motion_spec_dsl.classes.coordinates import (
     VelocityTwistCoordinate,
     WrenchCoordinate,
 )
+from motion_spec_dsl.classes.dimensions import DimensionError, infer
 from motion_spec_dsl.classes.motion_spec import ContextDeclReference
 from motion_spec_dsl.classes.path import AdmittanceSpec, ProfileSpec
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
@@ -376,8 +378,7 @@ def emit_coordinate_components(
     UNIT is the authored one, never rescaled; None means dimensionless, as a quaternion's.
     """
     if unit is not None and container_node != superobject:
-        em.graph.remove((container_node, QUDT_SCHEMA.unit, None))
-        em.graph.add((container_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
+        em.graph.set((container_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
     elements = list(zip(labels, coords.values))
     if all(element.ref is None for _, element in elements):
         for label, element in elements:
@@ -395,8 +396,7 @@ def emit_coordinate_components(
                 emit_quantity_kind(em, subobject, QUDT_KIND_BY_QUANTITY_TYPE[component_kind])
             else:
                 add_quantity(em, subobject, component_kind)
-                em.graph.remove((subobject, QUDT_SCHEMA.unit, None))
-                em.graph.add((subobject, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
+                em.graph.set((subobject, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
             em.graph.add((subobject, QUDT_SCHEMA.value, Literal(float(element.value), datatype=XSD.double)))
         map_view(em, URIRef(f"{name_prefix}.{label}-view"), None, superobject, subobject, subspace, label)
 
@@ -536,11 +536,10 @@ def emit_context_quantities(
             continue
         if quantity.type in (QuantityType.Line, QuantityType.Plane):
             is_plane = quantity.type == QuantityType.Plane
-            vector_name = geo_prop(quantity.props, GeometricPropKey.Normal if is_plane else GeometricPropKey.Along)
-            vector_node = owned_uri(em, vector_name, quantity)
+            vector_node = owned_uri(em, str(quantity.direction.uri), quantity)
             em.graph.add((vector_node, RDF.type, GEOM_ENT.UnitVector))
             em.graph.add((node, RDF.type, GEOM_EXT.Plane if is_plane else GEOM_EXT.Line))
-            frame = owned_uri(em, geo_prop(quantity.props, GeometricPropKey.Of), quantity)
+            frame = owned_uri(em, str(quantity.of.uri), quantity)
             em.graph.add((node, URI_GEOM_PRED_ORIGIN, frame_origin(em, frame)))
             em.graph.add((node, GEOM_EXT.normal if is_plane else GEOM_EXT.direction, vector_node))
             continue
@@ -644,8 +643,7 @@ def emit_context_quantities(
                     else:
                         coords, labels, unit = relative.euler.angles, ("alpha", "beta", "gamma"), relative.euler.unit
                     if unit is not None:
-                        em.graph.remove((delta_node, QUDT_SCHEMA.unit, None))
-                        em.graph.add((delta_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
+                        em.graph.set((delta_node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
                     for label, element in zip(labels, coords.values):
                         em.graph.add(
                             (delta_node, COORDINATE_PREDICATES[label], Literal(float(element.value), datatype=XSD.double))
@@ -695,6 +693,11 @@ def emit_context_quantities(
             if quantity.type == QuantityType.PathParameter:
                 em.graph.add((node, QUDT_SCHEMA.value, Literal(0.0, datatype=XSD.double)))
             continue
+        if isinstance(value, ReferenceValue) or (isinstance(value, SnapshotValue) and value.tail):
+            try:
+                infer(value.expr if isinstance(value, ReferenceValue) else value)
+            except DimensionError as exc:
+                raise TextXSemanticError(str(exc), **get_location(quantity)) from exc
         if isinstance(value, ReferenceValue):
             tree = op_tree(value.expr)
             if isinstance(tree, QOpNode):

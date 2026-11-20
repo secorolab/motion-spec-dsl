@@ -3,37 +3,47 @@
 # Author: Vamsi Kalagaturu
 """The operands a constraint's view operator reads, and the nodes they need, built once per constraint.
 
-The carrier each plan holds is `classes.views.constraint_carrier`'s, which validation reads too.
+The carrier each plan holds is `classes.views.constraint_carrier`'s.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from rdf_utils.models.vocab import URI_QUDT_QK_LENGTH
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
 from rdflib.term import URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
+    BilateralConstraint,
     ConstraintSpecification,
+    EqualityConstraint,
+    GreaterThanConstraint,
+    LessThanConstraint,
+    OutsideConstraint,
     ViewForm,
     view_form,
 )
 from motion_spec_dsl.classes.context import (
     GEOMETRIC_DISTANCE_OPS,
     GEOMETRIC_PROJECTION_OPS,
+    UNSIGNED_GEOMETRIC_DISTANCE_OPS,
     ContextQuantity,
     ContextQuantityAlias,
-    GeometricPropKey,
+    Measure,
     QuantityType,
     WorldQuantity,
     geo_prop,
-    geo_prop_value,
     geometric_operand_kind,
+    literal_xyz,
     pose_frame_names,
 )
+from motion_spec_dsl.classes.controller_semantics import alignment_is_pointwise
 from motion_spec_dsl.classes.views import (
     LINE_LINE_OPS,
     constraint_carrier,
@@ -187,12 +197,70 @@ def angle_plan(em: Emission, spec: ConstraintSpecification, world_qtys) -> Align
     binary = spec.view.binary
     left = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
     right = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
-    moving = geo_prop_value(left.props, GeometricPropKey.Normal) if form == ViewForm.PlaneAngle else left
-    reference = geo_prop_value(right.props, GeometricPropKey.Normal) if form != ViewForm.Alignment else right
+    moving = left.direction if form == ViewForm.PlaneAngle else left
+    reference = right.direction if form != ViewForm.Alignment else right
+    reference = reference.ref if isinstance(reference, ContextQuantityAlias) else reference
+    expr = spec.expr
+    if alignment_is_pointwise(spec):
+        if form == ViewForm.Alignment:
+            nonzero = [v for v in literal_xyz(right.value.coords) if abs(v) > 1e-9]
+            if len(nonzero) != 1 or abs(abs(nonzero[0]) - 1.0) > 1e-6:
+                raise TextXSemanticError(
+                    f"'{spec.name}' reference operand is no signed unit frame axis -- a point "
+                    "target aligns with exactly one axis, +-1",
+                    **get_location(spec),
+                )
+        cone = expr.threshold if isinstance(expr, LessThanConstraint) else None
+        cone = expr.upper if isinstance(expr, BilateralConstraint) else cone
+        if cone is not None and cone.bare is not None and cone.bare.value <= 0.0:
+            raise TextXSemanticError(
+                f"'{spec.name}' bounds its band at {cone.bare.value} -- the bound is positive",
+                **get_location(spec),
+            )
+    else:
+        if isinstance(expr, EqualityConstraint):
+            bounds = [(expr.reference, "target")]
+        elif isinstance(expr, GreaterThanConstraint):
+            bounds = [(expr.threshold, "threshold")]
+        elif isinstance(expr, (BilateralConstraint, OutsideConstraint)):
+            bounds = [(expr.lower, "lower bound"), (expr.upper, "upper bound")]
+        else:
+            bounds = []
+        radians = []
+        for ref, what in bounds:
+            named = ref.quantity.ref if isinstance(ref.quantity, ContextQuantityAlias) else ref.quantity
+            measure = ref.bare
+            if measure is None and isinstance(named, ContextQuantity) and isinstance(named.value, Measure):
+                measure = named.value
+            if measure is None:
+                radians.append(None)
+                continue
+            if measure.unit not in ("rad", "deg", ""):
+                raise TextXSemanticError(f"'{spec.name}' states its {what} as no angle", **get_location(spec))
+            value = measure.value * (math.pi / 180.0 if measure.unit == "deg" else 1.0)
+            if not 0.0 <= value <= math.pi:
+                raise TextXSemanticError(
+                    f"'{spec.name}' {what} is {value} rad -- the angle between two directions lies in [0, pi]",
+                    **get_location(spec),
+                )
+            radians.append(value)
+        if len(radians) == 2 and None not in radians and not radians[0] < radians[1]:
+            raise TextXSemanticError(f"'{spec.name}' lower bound is not below its upper bound", **get_location(spec))
+    target = constraint_carrier(spec, world_qtys)
+    seen_by = geo_prop(reference.props, "as-seen-by") or geo_prop(reference.props, "wrt")
+    pose_seen_by = (
+        geo_prop(target.props, "as-seen-by") or geo_prop(target.props, "wrt") if target is not None else None
+    )
+    if target is not None and seen_by is not None and pose_seen_by != seen_by:
+        raise TextXSemanticError(
+            f"'{spec.name}' reads '{target.name}', seen by '{pose_seen_by}', from "
+            f"'{seen_by}' -- an angle answers in the frame the pose is seen by",
+            **get_location(spec),
+        )
     plan = AlignmentPlan(
         moving.ref if isinstance(moving, ContextQuantityAlias) else moving,
-        reference.ref if isinstance(reference, ContextQuantityAlias) else reference,
-        constraint_carrier(spec, world_qtys),
+        reference,
+        target,
         str(left.uri),
         str(right.uri),
     )
@@ -208,21 +276,36 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     a_ref, b_ref = binary.left, binary.right
     table = GEOMETRIC_DISTANCE_OPS if view_form(spec) == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
     op_type = table[(geometric_operand_kind(a_ref), geometric_operand_kind(b_ref))]
+    expr = spec.expr
+    to_zero = (
+        isinstance(expr, EqualityConstraint) and expr.reference.bare is not None and expr.reference.bare.value == 0.0
+    ) or (
+        isinstance(expr, BilateralConstraint)
+        and expr.lower.bare is not None
+        and expr.upper.bare is not None
+        and expr.lower.bare.value == 0.0
+        and expr.upper.bare.value == 0.0
+    )
+    if view_form(spec) == ViewForm.DistanceFrom and op_type in UNSIGNED_GEOMETRIC_DISTANCE_OPS and to_zero:
+        raise TextXSemanticError(
+            f"'{spec.name}' drives an unsigned distance to zero, where its derivative is "
+            "undefined -- state the coincidence as signed projections",
+            **get_location(spec),
+        )
     motion = owning_motion(spec)
     target = constraint_carrier(spec, world_qtys)
     stem = target.name
     primitive = b_ref.ref if isinstance(b_ref, ContextQuantityAlias) else b_ref
-    primitive_key = GeometricPropKey.Normal if primitive.type == QuantityType.Plane else GeometricPropKey.Along
-    primitive_direction = geo_prop_value(primitive.props, primitive_key)
+    primitive_direction = primitive.direction
     if isinstance(primitive_direction, ContextQuantityAlias):
         primitive_direction = primitive_direction.ref
     if op_type in LINE_LINE_OPS:
         line_a = a_ref.ref if isinstance(a_ref, ContextQuantityAlias) else a_ref
-        dir_a = geo_prop_value(line_a.props, GeometricPropKey.Along)
+        dir_a = line_a.direction
         dir_a = dir_a.ref if isinstance(dir_a, ContextQuantityAlias) else dir_a
         frame = geo_prop(dir_a.props, "as-seen-by")
-        origin_a = existing_world_pose(world_qtys, geo_prop(line_a.props, "of"), frame)
-        origin_b = existing_world_pose(world_qtys, geo_prop(primitive.props, "of"), frame)
+        origin_a = existing_world_pose(world_qtys, str(line_a.of.uri), frame)
+        origin_b = existing_world_pose(world_qtys, str(primitive.of.uri), frame)
         pose_diff = owned_uri(em, f"{stem}-pose-diff", motion)
         diff_op = owned_uri(em, f"compute-{stem}-pose-diff", motion)
         em.graph.add((diff_op, RDF.type, GEOM_OP_EXT.PoseDiffEvaluator))
@@ -256,7 +339,15 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         return plan
     point = distance_operand(a_ref, world_qtys)
     point_of, point_wrt, _ = pose_frame_names(point)
-    primitive_frame = geo_prop(primitive.props, "of")
+    primitive_seen_by = geo_prop(primitive_direction.props, "as-seen-by")
+    if primitive_seen_by != point_wrt:
+        role = "normal" if primitive.type == QuantityType.Plane else "direction"
+        raise TextXSemanticError(
+            f"constraint '{spec.name}' states '{primitive.name}' {role} as seen by "
+            f"'{primitive_seen_by}' -- it is seen by '{point_wrt}', the point's reference frame",
+            **get_location(spec),
+        )
+    primitive_frame = str(primitive.of.uri)
     body_line = op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt
     origin = None if body_line else existing_world_pose(world_qtys, primitive_frame, point_wrt)
     plan = GeometricDistancePlan(

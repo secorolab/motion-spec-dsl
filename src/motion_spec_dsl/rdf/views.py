@@ -11,10 +11,13 @@ from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
 from rdflib.term import URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
     ConstraintSpecification,
+    EqualityConstraint,
     ViewForm,
     view_form,
 )
@@ -32,7 +35,7 @@ from motion_spec_dsl.classes.controller_semantics import (
     constraint_view_subspace,
 )
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
-from motion_spec_dsl.classes.views import resolve_world_quantity
+from motion_spec_dsl.classes.views import owning_motion, resolve_world_quantity
 from motion_spec_dsl.rdf.common import (
     alignment_id,
     constraint_scalar_id,
@@ -291,8 +294,7 @@ def emit_map_operations(
             vector_node = owned_uri(em, f"{angle_id}-error", motion)
             add_quantity(em, vector_node, QuantityType.FreeVector)
             em.graph.add((vector_node, RDF.type, GEOM_COORD.VectorXYZ))
-            em.graph.remove((vector_node, QUDT_SCHEMA.unit, None))
-            em.graph.add((vector_node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
+            em.graph.set((vector_node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
             em.graph.add((vector_node, GEOM_COORD["as-seen-by"], reference_frame))
             vector_op = owned_uri(em, f"compute-{angle_id}-error", motion)
             em.graph.add((vector_op, RDF.type, GEOM_OP_EXT.RotationVectorFromDirections))
@@ -351,6 +353,25 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
     It replaces a commanded path parameter: nothing upstream writes the parameter, so nothing
     can outrun the robot.
     """
+    followed = {}
+    for spec in constraints:
+        operand = spec.view.moving or spec.view.on
+        if operand is not None:
+            path = operand.path.quantity
+            followed[path.ref if isinstance(path, ContextQuantityAlias) else path] = spec
+    for spec in constraints:
+        if not isinstance(spec.expr, EqualityConstraint):
+            continue
+        reference = spec.expr.reference.quantity
+        if isinstance(reference, ContextQuantityAlias):
+            reference = reference.ref
+        if reference is not None and reference in followed:
+            raise TextXSemanticError(
+                f"'{spec.name}' pins '{owning_motion(spec).name}' to a setpoint on the path "
+                f"'{followed[reference].name}' it already follows -- a path constrains "
+                "geometry, not timing; drop the equality",
+                **get_location(spec),
+            )
     for spec in constraints:
         operand = spec.view.moving or spec.view.on or spec.view.progress
         if operand is None:

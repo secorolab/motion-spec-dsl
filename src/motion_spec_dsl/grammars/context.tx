@@ -23,15 +23,10 @@ GeoPropPair:
     | key="estimated-from" ":" "<" agent=[scene.Agent|FQN] ">" observer=ObserverSpec
     | key="re-tare-on" ":" "{" events+=EventName[","] ","? "}"
     | key="normalization" ":" normalization=AngleRange
-    | key=PrimitiveDirectionProp ":" "<" quantity=[ContextQuantity|ScopedName] ">"
 ;
 
 FrameProp:
     "of" | "wrt" | "ref-point" | "as-seen-by"
-;
-
-PrimitiveDirectionProp:
-    "normal" | "along"
 ;
 
 AngleRange: "(" lower=AngleBound "," upper=AngleBound ")" unit=AngleUnit ;
@@ -65,7 +60,15 @@ VectorXYZ:
     "=" coords=Coordinates (unit=Unit)?
 ;
 
-Coordinates: "(" values+=CoordinateElement[","] ")" ;
+Coordinates:
+    "(" values=CoordinateElement "," values=CoordinateElement "," values=CoordinateElement ")"
+;
+
+QuaternionCoordinates:
+    "(" values=CoordinateElement "," values=CoordinateElement ","
+        values=CoordinateElement "," values=CoordinateElement ")"
+;
+
 CoordinateElement: value=ConstExpr | ref=ContextRef ;
 
 QuantityType:
@@ -74,11 +77,19 @@ QuantityType:
 
 ContextQuantityWithGeometryType:
     "pose"                |
-    "position"            |
-    "orientation"         |
     "velocity-twist"      |
     "acceleration-twist"  |
     "wrench"              |
+    "direction"           |
+    GeometricVectorType   |
+    VectorQuantityType
+;
+
+GeometricVectorType:
+    "position" | "orientation"
+;
+
+VectorQuantityType:
     "angular-velocity"    |
     "linear-velocity"     |
     "linear-acceleration" |
@@ -86,7 +97,6 @@ ContextQuantityWithGeometryType:
     "linear-jerk"         |
     "force"               |
     "torque"              |
-    "direction"           |
     "free-vector"
 ;
 
@@ -154,10 +164,6 @@ ProjectionOnView:
 ConstraintViewQuantity: WorldQuantity | ContextQuantity ;
 
 AlignDirectionOperand: ContextQuantity ;
-
-GeometricPrimitiveType:
-    "plane" | "line"
-;
 
 ElapsedTime:
     marker?="elapsed" ("since" "<" observed=[WorldQuantity|FQN] ">" "observed")?
@@ -231,8 +237,10 @@ OrientationCoordinate:
 ;
 
 RelativeOrientation:
-    base=ContextRef "rotated" ("in" "<" frame=[scene.Frame|FQN] ">")? "by"
-        (euler=EulerAngles | quat=Quaternion | direction_cosine=DirectionCosineXYZ)
+    base=ContextRef "rotated"
+    ( "by" euler=EulerAngles
+    | "in" "<" frame=[scene.Frame|FQN] ">" "by"
+        (euler=EulerAngles | quat=Quaternion | direction_cosine=DirectionCosineXYZ) )
 ;
 
 EulerAxes: 'xyz' | 'xzy' | 'yxz' | 'yzx' | 'zxy' | 'zyx' ;
@@ -244,7 +252,7 @@ EulerAngles:
 ;
 
 Quaternion:
-    "quat" "{" "xyzw" ":" xyzw=Coordinates "}"
+    "quat" "{" "xyzw" ":" xyzw=QuaternionCoordinates "}"
 ;
 
 DirectionCosineXYZ:
@@ -258,20 +266,33 @@ DirectionCosineXYZ:
 ContextQuantity:
       type="velocity-profile" name=IRI_TRUNK value=ProfileSpec
     | type="admittance" name=IRI_TRUNK value=AdmittanceSpec
-    | type=GeometricPrimitiveType name=IRI_TRUNK "{" props=GeometricProps "}"
-    | type=ContextQuantityWithGeometryType name=IRI_TRUNK ("{" props=GeometricProps "}")? value=PlainContextQuantityValue?
-    | type=ScalarContextQuantityType name=IRI_TRUNK value=PlainContextQuantityValue?
+    | type="line" name=IRI_TRUNK "{"
+        "of" ":" "<" of=[scene.Frame|FQN] ">" ","
+        "along" ":" "<" direction=[ContextQuantity|ScopedName] ">"
+      "}"
+    | type="plane" name=IRI_TRUNK "{"
+        "of" ":" "<" of=[scene.Frame|FQN] ">" ","
+        "normal" ":" "<" direction=[ContextQuantity|ScopedName] ">"
+      "}"
+    | type="pose" name=IRI_TRUNK ("{" props=GeometricProps "}")? value=PoseValue?
+    | type="velocity-twist" name=IRI_TRUNK ("{" props=GeometricProps "}")? value=VelocityTwistValue?
+    | type="acceleration-twist" name=IRI_TRUNK ("{" props=GeometricProps "}")? value=AccelerationTwistValue?
+    | type="wrench" name=IRI_TRUNK ("{" props=GeometricProps "}")? value=WrenchValue?
+    | type="direction" name=IRI_TRUNK ("{" props=GeometricProps "}")? value=DirectionValue?
+    | type=GeometricVectorType name=IRI_TRUNK ("{" props=GeometricProps "}")? value=GeometricVectorValue?
+    | type=VectorQuantityType name=IRI_TRUNK ("{" props=GeometricProps "}")? value=PlainContextQuantityValue?
+    | type=ScalarQuantityType name=IRI_TRUNK value=PlainContextQuantityValue?
 ;
 
-ScalarContextQuantityType:
-    ScalarQuantityType
-;
+PoseValue: SampledValue | SnapshotValue | PoseCoordinate | ConfigValue ;
+VelocityTwistValue: SampledValue | SnapshotValue | VelocityTwistCoordinate ;
+AccelerationTwistValue: SampledValue | SnapshotValue | AccelerationTwistCoordinate ;
+WrenchValue: SampledValue | SnapshotValue | WrenchCoordinate ;
+DirectionValue: VectorXYZ | DirectionBetween ;
+GeometricVectorValue: SampledValue | QuantityValue | SnapshotValue ;
 
 PlainContextQuantityValue:
-    SampledValue | QuantityValue | SnapshotValue | DirectionBetween | PoseCoordinate
-    | VelocityTwistCoordinate
-    | AccelerationTwistCoordinate | WrenchCoordinate | ConfigValue | ReferenceValue
-    | DerivedScalarValue
+    SampledValue | QuantityValue | SnapshotValue | ReferenceValue | DerivedScalarValue
 ;
 
 DerivedScalarValue:

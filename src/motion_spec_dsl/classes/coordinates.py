@@ -50,20 +50,6 @@ class CoordinateElement:
         self.ref = ref
 
 
-class Coordinates:
-    def __init__(self, parent, values) -> None:
-        self.parent = parent
-        self.values = values
-
-
-class PositionCoordinate:
-    def __init__(self, parent, ref, coords, unit) -> None:
-        self.parent = parent
-        self.ref = ref
-        self.coords = coords
-        self.unit = unit
-
-
 class EulerAngles:
     def __init__(self, parent, axes, extrinsic, angles, unit) -> None:
         self.parent = parent
@@ -85,28 +71,6 @@ class DirectionCosineXYZ:
         self.x_axis = x_axis
         self.y_axis = y_axis
         self.z_axis = z_axis
-
-
-class RelativeOrientation:
-    """A base orientation turned by a delta, composed rather than decomposed."""
-
-    def __init__(self, parent, base, frame, euler, quat, direction_cosine) -> None:
-        self.parent = parent
-        self.base = base
-        self.frame = frame
-        self.euler = euler
-        self.quat = quat
-        self.direction_cosine = direction_cosine
-
-
-class OrientationCoordinate:
-    def __init__(self, parent, relative, ref, euler, quat, direction_cosine) -> None:
-        self.parent = parent
-        self.relative = relative
-        self.ref = ref
-        self.euler = euler
-        self.quat = quat
-        self.direction_cosine = direction_cosine
 
 
 class VelocityTwistCoordinate:

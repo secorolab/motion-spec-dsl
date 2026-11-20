@@ -9,22 +9,6 @@ from rdflib.namespace import Namespace
 from motion_spec_dsl.classes.common import NamedNamespaceObject
 
 
-class WorldQuantityRef:
-    """A world pose a subscription writes."""
-
-    def __init__(self, parent, ref) -> None:
-        self.parent = parent
-        self.ref = ref
-
-
-class CameraTargetRef:
-    """A camera whose images a subscription carries."""
-
-    def __init__(self, parent, ref) -> None:
-        self.parent = parent
-        self.ref = ref
-
-
 class RosActionServerDecl(NamedNamespaceObject):
     """A served ROS action: where goals arrive, and the event an accepted goal produces."""
 
@@ -58,6 +42,11 @@ class RosSubscriptionDecl(NamedNamespaceObject):
         self.pose_container = pose_container
         self.observed = observed
         self.cameras = cameras
+        if len(cameras) > 1:
+            raise ValueError(
+                f"subscription '{self.name}' carries {len(cameras)} cameras -- a channel carries "
+                "one, or nothing tells the images apart"
+            )
         self.pose_path = f"{pose_container}.{pose_field}" if pose_field and pose_container else None
 
 
@@ -72,26 +61,6 @@ class RosMeasurementAssign:
         self.field_path = ".".join(path)
         self.subspace = selector.subspace
         self.axis = selector.axis
-
-
-class RosStandingEntry:
-    """One quantity a standing message reports, and the scene entity it reports it of."""
-
-    def __init__(self, parent, subject, quantity) -> None:
-        self.parent = parent
-        self.subject = subject
-        self.quantity = quantity
-
-
-class RosStandingPub:
-    """A declared topic published for the whole run at a rate; its node is the topic's."""
-
-    def __init__(self, parent, rate, topic, entries, fields) -> None:
-        self.parent = parent
-        self.rate = rate
-        self.topic = topic
-        self.entries = entries
-        self.fields = fields
 
 
 class RosGroup(NamedNamespaceObject):
@@ -118,3 +87,11 @@ class Ros:
         self.clients = entries.get("action-clients", [])
         self.servers = entries.get("action-servers", [])
         self.always = entries.get("always", [])
+        seen = set()
+        for group in groups:
+            if group.name in seen:
+                raise ValueError(
+                    f"the 'ros' block declares '{group.name}' twice -- each kind of interface is "
+                    "one group"
+                )
+            seen.add(group.name)

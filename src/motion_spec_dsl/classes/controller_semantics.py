@@ -163,7 +163,7 @@ def constraint_view_subspace(constraint: ConstraintSpecification) -> str | None:
         op_type = table.get(kinds)
         if op_type == "PointLineToLinearDistance":
             wrt = geo_prop(binary.left.props, GeometricPropKey.Wrt)
-            if wrt is not None and wrt == geo_prop(binary.right.props, GeometricPropKey.Of):
+            if wrt is not None and wrt == str(binary.right.of.uri):
                 op_type = BODY_LINE_DISTANCE_OP
         return GEOMETRIC_DISTANCE_SUBSPACE.get(op_type)
     quantity = view.quantity
@@ -255,7 +255,7 @@ def controller_command_record(
                 reference = binary.right
                 if isinstance(reference, ContextQuantityAlias):
                     reference = reference.ref
-                if isinstance(reference.value, VectorXYZ) and len(reference.value.coords.values) == 3:
+                if isinstance(reference.value, VectorXYZ):
                     values = reference.value.coords.values
                     free = max(range(3), key=lambda i: abs(float(values[i].value)))
                     controlled_axes = tuple(

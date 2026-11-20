@@ -9,10 +9,14 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeVar
 
+from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdflib.namespace import Namespace
 
-from motion_spec_dsl.classes.common import IHasNamespaceDeclare, NamedNamespaceObject
-from motion_spec_dsl.classes.coordinates import const_value
+from motion_spec_dsl.classes.common import NamedNamespaceObject
+from motion_spec_dsl.classes.coordinates import (
+    PoseCoordinate,
+    const_value,
+)
 from motion_spec_dsl.classes.path import PathValue
 
 EnumT = TypeVar("EnumT", bound=StrEnum)
@@ -43,6 +47,21 @@ class WorldQuantity(NamedNamespaceObject):
         super().__init__(parent=parent, name=name)
         self.type = authored_enum(WorldQuantityType, str(type))
         self.props = props
+        if self.type != WorldQuantityType.Wrench:
+            return
+        ft_sensor = geo_prop_value(props, "ft-sensor")
+        estimated = geo_prop_value(props, "estimated-from") is not None
+        if ft_sensor is not None and estimated:
+            raise ValueError(
+                f"wrench '{self.name}' names both ft-sensor and estimated-from -- a wrench is "
+                "measured or estimated, not both"
+            )
+        # no implicit tare at startup
+        if (ft_sensor is not None or estimated) and not geo_prop_events(props, "re-tare-on"):
+            raise ValueError(
+                f"wrench '{self.name}' names no re-tare-on events -- name the run-start event "
+                "to tare once at startup"
+            )
 
 
 class WorldQuantityAlias(WorldQuantity):
@@ -72,18 +91,6 @@ class GeometricPropKey(StrEnum):
     EstimatedFrom = "estimated-from"
     ReTareOn = "re-tare-on"
     Normalization = "normalization"
-    Normal = "normal"
-    Along = "along"
-
-
-class ObserverSpec:
-    """Tuning of a momentum observer: the residual's cut-off and the joint-torque low-pass."""
-
-    def __init__(self, parent, gain, gain_unit, filter) -> None:
-        self.parent = parent
-        self.gain = gain
-        self.gain_unit = gain_unit
-        self.filter = filter
 
 
 class GeoPropPair:
@@ -104,7 +111,6 @@ class GeoPropPair:
         observer=None,
         events=None,
         normalization=None,
-        quantity=None,
     ) -> None:
         self.parent = parent
         self.key = GeometricPropKey(key)
@@ -115,7 +121,6 @@ class GeoPropPair:
         self.observer = observer
         self.events = events or []
         self.normalization = normalization
-        self.quantity = quantity
 
 
 class QuantityType(StrEnum):
@@ -155,10 +160,17 @@ class ReferenceGeneratorType(StrEnum):
 ContextDeclarationType = QuantityType | ReferenceGeneratorType
 
 
+def literal_xyz(coords) -> tuple[float, float, float] | None:
+    """The three literal numbers of COORDS, or None when one is a reference."""
+    if any(element.ref is not None for element in coords.values):
+        return None
+    return tuple(float(element.value) for element in coords.values)
+
+
 class ContextQuantity(NamedNamespaceObject):
     """A context quantity: a reference, snapshot, profile, path, or literal value."""
 
-    def __init__(self, parent, type, name, value=None, props=None) -> None:
+    def __init__(self, parent, type, name, value=None, props=None, of=None, direction=None) -> None:
         super().__init__(parent=parent, name=name)
         try:
             self.type = authored_enum(ReferenceGeneratorType, str(type))
@@ -166,6 +178,26 @@ class ContextQuantity(NamedNamespaceObject):
             self.type = authored_enum(QuantityType, str(type))
         self.value = value
         self.props = props
+        self.of = of
+        self.direction = direction
+        if isinstance(value, PoseCoordinate):
+            orientation = value.orientation
+            relative = orientation.relative
+            literal = []
+            if orientation.quat is not None:
+                literal.append(orientation.quat.xyzw)
+            if orientation.euler is not None and len(set(orientation.euler.axes)) != 3:
+                literal.append(orientation.euler.angles)
+            for cosine in (orientation.direction_cosine, relative.direction_cosine if relative else None):
+                if cosine is not None:
+                    literal += [cosine.x_axis, cosine.y_axis, cosine.z_axis]
+            if relative is not None and relative.direction_cosine is None:
+                literal.append(relative.quat.xyzw if relative.quat is not None else relative.euler.angles)
+            if any(element.ref is not None for coords in literal for element in coords.values):
+                raise ValueError(
+                    f"orientation of '{self.name}' has symbolic components -- the backend "
+                    "composes literal rotations"
+                )
 
 
 class ContextQuantityAlias(ContextQuantity):
@@ -178,6 +210,8 @@ class ContextQuantityAlias(ContextQuantity):
         self.type = ref.type
         self.value = ref.value
         self.props = ref.props
+        self.of = ref.of
+        self.direction = ref.direction
 
 
 class ContextPath(ContextQuantity):
@@ -221,25 +255,11 @@ class QExpr:
         self.tail = tail
 
 
-class QAddTail:
-    def __init__(self, parent, op, operand) -> None:
-        self.parent = parent
-        self.op = op
-        self.operand = operand
-
-
 class QTerm:
     def __init__(self, parent, head, tail) -> None:
         self.parent = parent
         self.head = head
         self.tail = tail
-
-
-class QMulTail:
-    def __init__(self, parent, op, operand) -> None:
-        self.parent = parent
-        self.op = op
-        self.operand = operand
 
 
 class QFactor:
@@ -365,7 +385,6 @@ def geo_prop_value(props: GeometricProps | None, key: str) -> object | None:
                 or pair.joint
                 or pair.sensor
                 or pair.agent
-                or pair.quantity
                 or pair.normalization
             )
     return None
@@ -524,54 +543,6 @@ class Axis(StrEnum):
     X = "x"
     Y = "y"
     Z = "z"
-
-
-class ElapsedTime:
-    """Time since motion entry, or since the last reading of `observed` landed."""
-
-    def __init__(self, parent, marker, observed) -> None:
-        self.parent = parent
-        self.marker = marker
-        self.observed = observed
-
-
-class ProgressAlong:
-    """How fast a frame travels along a path, measured on the path's tangent."""
-
-    def __init__(self, parent, moved, path) -> None:
-        self.parent = parent
-        self.moved = moved
-        self.path = path
-
-
-class MovingAlong:
-    """A profiled drive along a path: the profile commands the tangent speed, the normals are held."""
-
-    def __init__(self, parent, moved, path, profile) -> None:
-        self.parent = parent
-        self.moved = moved
-        self.path = path
-        self.profile = profile
-
-
-class OnPath:
-    """A frame held on a path's geometry, evaluated at its own closest point, with no timing."""
-
-    def __init__(self, parent, moved, selector, path) -> None:
-        self.parent = parent
-        self.moved = moved
-        self.selector = selector
-        self.path = path
-
-
-class NormView:
-    """The Euclidean norm of a 3-vector view, optionally of its component across a direction."""
-
-    def __init__(self, parent, quantity, selector, across) -> None:
-        self.parent = parent
-        self.quantity = quantity
-        self.selector = selector
-        self.across = across
 
 
 class SelectorTail:

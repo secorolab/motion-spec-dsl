@@ -8,46 +8,6 @@ from __future__ import annotations
 from motion_spec_dsl.classes.coordinates import const_value
 
 
-class LerpSpec:
-    def __init__(self, parent, start, goal) -> None:
-        self.parent = parent
-        self.start = start
-        self.goal = goal
-
-
-class CircleSpec:
-    """A circle through `start` around `center`; the radius is their in-plane distance."""
-
-    def __init__(self, parent, start, center, plane_normal) -> None:
-        self.parent = parent
-        self.start = start
-        self.center = center
-        self.plane_normal = plane_normal
-
-
-class ArcSpec:
-    """An arc from `start` to `end` bowing `amplitude` off the chord; chord/2 is a semicircle."""
-
-    def __init__(self, parent, start, end, amplitude, plane_normal) -> None:
-        self.parent = parent
-        self.start = start
-        self.end = end
-        self.amplitude = amplitude
-        self.plane_normal = plane_normal
-
-
-class HelixSpec:
-    """A helix through `start` winding around `center` along `axis`."""
-
-    def __init__(self, parent, start, center, axis, pitch, revolutions) -> None:
-        self.parent = parent
-        self.start = start
-        self.center = center
-        self.axis = axis
-        self.pitch = pitch
-        self.revolutions = revolutions
-
-
 class Figure8Spec:
     """A figure-eight centred on `anchor`'s position, lobes along its in-plane rotation."""
 
@@ -123,3 +83,8 @@ class AdmittanceSpec:
             abs(const_value(release_threshold)) if release_threshold else self.deadband
         )
         self.release_threshold_unit = release_threshold_unit
+        if self.release_threshold > self.deadband:
+            raise ValueError(
+                f"admittance release-threshold {self.release_threshold} must not exceed "
+                f"deadband {self.deadband} -- the yield would never release"
+            )

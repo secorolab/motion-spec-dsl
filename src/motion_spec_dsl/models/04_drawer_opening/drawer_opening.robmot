@@ -6,7 +6,7 @@ ns fsm = "https://secorolab.github.io/models/drawer-opening/fsm/"
 
 exec-context (ns=app) drawer-opening-exec {
     runs-scene: <drawer_opening_scene_mjc>
-    platform:   simulation { name: "MuJoCo" }
+    platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
 }

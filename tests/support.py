@@ -10,7 +10,7 @@ BASE = Path(__file__).parent / "fixtures" / "base.robmot"
 BASE_TEXT = BASE.read_text()
 
 EXEC = "exec-context (ns=app) base-exec {"
-SIM = 'platform:   simulation { name: "MuJoCo" }'
+SIM = 'platform:   simulation { name: MuJoCo }'
 MOTION = "guarded-motion (ns=app) home {"
 TWIST = """        velocity-twist twist-ee-base {
             of:         <gripper.g_base.g_pinch>,

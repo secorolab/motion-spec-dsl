@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 SECORO AG (secoro.uni-bremen.de)
-"""Dimension algebra over quantity-expression trees, shared by validation and RDF emission."""
+"""Dimension algebra over quantity-expression trees, read by the RDF emission."""
 
 from __future__ import annotations
 
@@ -210,13 +210,3 @@ def infer(expr) -> QuantityType:
             node,
         )
     return VECTOR_QUANTITY_TYPE[vector]
-
-
-def same_scalar_dimension(declared, inferred: QuantityType) -> bool:
-    """Whether a declared kind accepts an inferred one: identical, or one scalar dimension."""
-    if declared == inferred or not isinstance(declared, QuantityType):
-        return True
-    if declared in GEOMETRY_TYPES or inferred in GEOMETRY_TYPES:
-        return False
-    declared_vector = DIMENSION_VECTOR.get(declared)
-    return declared_vector is not None and declared_vector == DIMENSION_VECTOR.get(inferred)

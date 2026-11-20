@@ -7,18 +7,15 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdflib.namespace import Namespace
 
-from motion_spec_dsl.classes.common import IHasNamespaceDeclare, NamedNamespaceObject
+from motion_spec_dsl.classes.common import NamedNamespaceObject
 from motion_spec_dsl.classes.constraints import (
-    BilateralConstraint,
     ConstraintAlias,
     ConstraintSpecification,
-    EqualityConstraint,
     GoalStatusConstraint,
-    GreaterThanConstraint,
-    LessThanConstraint,
-    OutsideConstraint,
+    expr_refs,
     flatten_constraint_items,
 )
 from motion_spec_dsl.classes.context import (
@@ -46,25 +43,6 @@ class ControllerType(StrEnum):
     FeedForward = "FeedForward"
 
 
-class ControllerParamName(StrEnum):
-    Kp = "Kp"
-    Ki = "Ki"
-    Kd = "Kd"
-    Stiffness = "Stiffness"
-    Damping = "Damping"
-    Decay = "decay"
-
-
-class GravityValue:
-    """A solver's gravity, as literal coordinates or a reference to a spec quantity."""
-
-    def __init__(self, parent, coords, unit, ref) -> None:
-        self.parent = parent
-        self.coords = coords
-        self.unit = unit
-        self.ref = ref
-
-
 class UntilMonitorRef:
     """A monitor target naming a motion's whole `until` section."""
 
@@ -89,14 +67,6 @@ class WhenMonitorRef:
 
     def __str__(self) -> str:
         return f"{self.motion.name}.when"
-
-
-class SaturationSpec:
-    def __init__(self, parent, maximum, lower, upper) -> None:
-        self.parent = parent
-        self.maximum = maximum
-        self.lower = lower
-        self.upper = upper
 
 
 class ConstraintHandler(IHasNamespaceDeclare):
@@ -229,14 +199,14 @@ class MonitorAction:
             ]
 
 
-class MonitorStateBlock:
-    """The actions a monitor performs while satisfied or violated."""
-
-    def __init__(self, parent, state, sustain, actions) -> None:
-        self.parent = parent
-        self.state = state
-        self.sustain = sustain
-        self.actions = actions
+# trigger is an edge; hold applies while failing
+ALLOWED_STATES = {
+    "trigger": ("satisfied",),
+    "hold": ("violated",),
+    "flag": ("satisfied",),
+    "publish": ("satisfied", "violated"),
+    "result": ("satisfied", "violated"),
+}
 
 
 class MonitorEntry(NamedNamespaceObject):
@@ -267,6 +237,46 @@ class MonitorEntry(NamedNamespaceObject):
         announcing = next((action for _block, action in self.published if action.events), None)
         self.occurrence_topic = announcing.topic if announcing is not None else None
         self.announced_events = announcing.events if announcing is not None else []
+        if self.fallback is not None and self.trigger is None:
+            raise ValueError(
+                f"monitor '{self.name}' holds a fallback motion but triggers no event -- the "
+                "fallback is taken on the edge that fires"
+            )
+        for block in states:
+            for action in block.actions:
+                if block.state not in ALLOWED_STATES[action.kind]:
+                    raise ValueError(
+                        f"monitor '{self.name}' authors '{action.kind}' in '{block.state}' -- "
+                        f"it belongs in {' or '.join(ALLOWED_STATES[action.kind])}"
+                    )
+        for kind in ("trigger", "hold", "flag", "result"):
+            if len(self.actions_by_kind.get(kind, [])) > 1:
+                raise ValueError(f"monitor '{self.name}' authors more than one '{kind}' action")
+        announced = [action for _block, action in self.published if action.events]
+        if announced:
+            if any(action.assignments for _block, action in self.published):
+                raise ValueError(
+                    f"monitor '{self.name}' publishes both events and authored fields -- an "
+                    "announced event is the whole payload"
+                )
+            if len(announced) > 1:
+                raise ValueError(
+                    f"monitor '{self.name}' announces events in more than one state -- the "
+                    "state block does not change what is sent"
+                )
+        if len({action.topic.uri for _block, action in self.published}) > 1:
+            raise ValueError(
+                f"monitor '{self.name}' publishes to more than one topic -- every state of a "
+                "monitor publishes the same channel"
+            )
+        published_states = [block.state for block, _action in self.published]
+        if not announced and len(set(published_states)) < len(published_states):
+            raise ValueError(f"monitor '{self.name}' authors more than one 'publish' in one state")
+        if not announced and "violated" in published_states and "satisfied" not in published_states:
+            raise ValueError(
+                f"monitor '{self.name}' publishes when violated only -- the violated publish "
+                "is the otherwise of a satisfied one, so author the satisfied publish too"
+            )
 
 
 class ControllerEntry(NamedNamespaceObject):
@@ -313,17 +323,14 @@ class ControllerAlias(ControllerEntry):
         self.solver = controller.solver
 
 
-def controller_gains(terms) -> dict[ControllerParamName, float | dict]:
-    """The gains a controller's authored terms state, by name: one value, or one per joint entry."""
+def joint_gains(gains) -> float | dict | None:
+    """An authored stiffness or damping: one value, one per joint entry, or None."""
+    if gains is None:
+        return None
+    if gains.value is not None:
+        return const_value(gains.value)
     # keyed by entry: instanced-tree joints are rebound later
-    return {
-        authored_enum(ControllerParamName, str(term.name)): (
-            const_value(term.value)
-            if term.value is not None
-            else {gain: const_value(gain.value) for gain in term.joints}
-        )
-        for term in terms
-    }
+    return {gain: const_value(gain.value) for gain in gains.joints}
 
 
 class PIDControllerParams:
@@ -337,7 +344,10 @@ class PIDControllerParams:
         measured_derivative,
         output_saturation,
         integral_saturation,
-        terms,
+        kp,
+        ki,
+        kd,
+        decay,
         error_normalization,
     ) -> None:
         self.parent = parent
@@ -347,12 +357,10 @@ class PIDControllerParams:
         self.output_saturation = output_saturation
         self.integral_saturation = integral_saturation
         self.error_normalization = error_normalization
-        self.terms = terms
-        gains = controller_gains(terms)
-        self.kp = gains.get(ControllerParamName.Kp)
-        self.ki = gains.get(ControllerParamName.Ki)
-        self.kd = gains.get(ControllerParamName.Kd)
-        self.decay = gains.get(ControllerParamName.Decay)
+        self.kp = const_value(kp)
+        self.ki = const_value(ki)
+        self.kd = const_value(kd)
+        self.decay = const_value(decay) if decay is not None else None
         self.stiffness = None
         self.damping = None
 
@@ -360,19 +368,17 @@ class PIDControllerParams:
 class ImpedanceControllerParams:
     """An impedance controller's constraint, stiffness, damping and optional integral gain."""
 
-    def __init__(self, parent, constraint, output_saturation, terms) -> None:
+    def __init__(self, parent, constraint, output_saturation, ki, stiffness, damping) -> None:
         self.parent = parent
         self.constraint = constraint
         self.output_saturation = output_saturation
-        self.terms = terms
         self.profile = None
         self.measured_derivative = None
         self.integral_saturation = None
         self.error_normalization = None
-        gains = controller_gains(terms)
-        self.ki = gains.get(ControllerParamName.Ki)
-        self.stiffness = gains.get(ControllerParamName.Stiffness)
-        self.damping = gains.get(ControllerParamName.Damping)
+        self.ki = const_value(ki) if ki is not None else None
+        self.stiffness = joint_gains(stiffness)
+        self.damping = joint_gains(damping)
         self.kp = None
         self.kd = None
         self.decay = None
@@ -385,7 +391,6 @@ class FeedForwardControllerParams:
         self.parent = parent
         self.constraint = constraint
         self.output_saturation = output_saturation
-        self.terms = []
         self.profile = None
         self.measured_derivative = None
         self.integral_saturation = None
@@ -401,12 +406,6 @@ class FeedForwardControllerParams:
 ControllerParams = PIDControllerParams | ImpedanceControllerParams | FeedForwardControllerParams
 
 
-class SolverLimits:
-    def __init__(self, parent, entries) -> None:
-        self.parent = parent
-        self.entries = entries
-
-
 SERIAL_CHAIN_ALGORITHMS = {
     "achd": "ACHD",
     "rne": "RNE",
@@ -415,8 +414,6 @@ SERIAL_CHAIN_ALGORITHMS = {
     "ipk": "IPK",
     "ivk": "IVK",
 }
-KINEMATICS_ALGORITHMS = {"FPK", "FVK"}
-INVERSE_KINEMATICS_ALGORITHMS = {"IPK", "IVK"}
 MOBILE_PLATFORM_ALGORITHMS = {
     "velocity-composition": "VelocityComposition",
     "velocity-distribution": "VelocityDistribution",
@@ -534,15 +531,7 @@ def motion_context_quantities(
     ]
     candidates += own_declared
     candidates += [item for ctx in handled if ctx.name == "spec" for item in ctx.declaration]
-    refs = []
-    for constraint in resolved_constraint_items(motion, handler):
-        expr = constraint.expr
-        if isinstance(expr, EqualityConstraint):
-            refs.append(expr.reference)
-        elif isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
-            refs.append(expr.threshold)
-        elif isinstance(expr, (BilateralConstraint, OutsideConstraint)):
-            refs.extend((expr.lower, expr.upper))
+    refs = [ref for constraint in resolved_constraint_items(motion, handler) for ref in expr_refs(constraint.expr)]
     for solver in handler.solvers:
         solver = solver.ref.solver if isinstance(solver, SolverAlias) else solver
         if isinstance(solver, SerialChainSolver) and solver.gravity_value is not None:

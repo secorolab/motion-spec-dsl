@@ -63,8 +63,10 @@ MonitorAction:
     | "publish" ":" "events" "{" events+=EventName[","] ","? "}" "to" "<" topic=[RosTopicDecl|FQN] ">"
     | "publish" ":" "to" "<" topic=[RosTopicDecl|FQN] ">" "{" fields+=RosFieldAssign[","] ","? "}" ("at" rate=Measure)?
     | "publish" ":" value=RosFieldValue "to" "<" topic=[RosTopicDecl|FQN] ">" ("at" rate=Measure)?
-    | "result"  ":" outcome=GoalStatusToken "<" server=[RosActionServerDecl|FQN] ">" "{" fields+=RosFieldAssign[","] ","? "}"
+    | "result"  ":" outcome=GoalAnswer "<" server=[RosActionServerDecl|FQN] ">" "{" fields+=RosFieldAssign[","] ","? "}"
 ;
+
+GoalAnswer: "succeeded" | "aborted" ;
 
 RosFieldAssign: path+=ID['.'] ":" value=RosFieldValue ;
 
@@ -95,18 +97,18 @@ PIDControllerParams:
     ("," "measured-derivative" ":" measured_derivative=View)?
     ("," "output-saturation" ":" output_saturation=SaturationSpec)?
     ("," "integral-saturation" ":" integral_saturation=SaturationSpec)?
-    "," terms+=KpParam "," terms+=KiParam "," terms+=KdParam
-    ("," terms+=DecayParam)?
+    "," "Kp" ":" kp=ConstExpr "," "Ki" ":" ki=ConstExpr "," "Kd" ":" kd=ConstExpr
+    ("," "decay" ":" decay=ConstExpr)?
     ("," "error-normalization" ":" error_normalization=AngleRange)?
 ;
 
 ImpedanceControllerParams:
     ("constraint" ":")? "<" constraint=ConstraintRef ">"
     ("," "output-saturation" ":" output_saturation=SaturationSpec)?
-    ("," terms+=KiParam)?
+    ("," "Ki" ":" ki=ConstExpr)?
     "," (
-        terms+=StiffnessParam ("," terms+=DampingParam)? |
-        terms+=DampingParam ("," terms+=StiffnessParam)?
+        "stiffness" ":" stiffness=JointGains ("," "damping" ":" damping=JointGains)? |
+        "damping" ":" damping=JointGains ("," "stiffness" ":" stiffness=JointGains)?
     )
 ;
 
@@ -115,12 +117,7 @@ FeedForwardControllerParams:
     ("," "output-saturation" ":" output_saturation=SaturationSpec)?
 ;
 
-KpParam: name="Kp" ":" value=ConstExpr ;
-KiParam: name="Ki" ":" value=ConstExpr ;
-KdParam: name="Kd" ":" value=ConstExpr ;
-DecayParam: name="decay" ":" value=ConstExpr ;
-StiffnessParam: name="stiffness" ":" (value=ConstExpr | "{" joints+=JointGain[","] "}") ;
-DampingParam: name="damping" ":" (value=ConstExpr | "{" joints+=JointGain[","] "}") ;
+JointGains: value=ConstExpr | "{" joints+=JointGain[","] "}" ;
 JointGain: "<" joint=[scene.RevoluteJoint|FQN] ">" ":" value=ConstExpr ;
 MonitorTarget: UntilMonitorRef | WhenMonitorRef | ConstraintRef ;
 UntilMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "until" ;
@@ -133,12 +130,16 @@ SolverEntry: SerialChainSolver | MobilePlatformSolver | CommandForwardingSolver 
 SerialChainSolver:
     name=IRI_TRUNK ":" "serial-chain" "{"
         "agent"     ":" "<" agent=[scene.Agent|FQN] ">" ","
-        "algorithm" ":" algorithm=SerialChainAlgorithm
-        ("," limits=SolverLimits)?
-        ("," "gravity" ":" gravity_value=GravityValue)?
+        "algorithm" ":" (
+              algorithm=DynamicsAlgorithm ("," limits=SolverLimits)? ("," "gravity" ":" gravity_value=GravityValue)?
+            | algorithm="ipk" ("," "gravity" ":" gravity_value=GravityValue)?
+            | algorithm=ForwardKinematicsAlgorithm
+            | algorithm="ivk"
+        )
     "}"
 ;
-SerialChainAlgorithm: "achd" | "rne" | "fpk" | "fvk" | "ipk" | "ivk" ;
+DynamicsAlgorithm: "achd" | "rne" ;
+ForwardKinematicsAlgorithm: "fpk" | "fvk" ;
 
 MobilePlatformSolver:
     name=IRI_TRUNK ":" "mobile-platform" "{"

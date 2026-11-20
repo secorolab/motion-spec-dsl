@@ -33,6 +33,8 @@ from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import PROV, RDF, RDFS, XSD
 from rdflib.term import BNode, Literal, URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.context import (
     NORM_SCALAR_TYPES,
@@ -42,15 +44,24 @@ from motion_spec_dsl.classes.context import (
     QuantityType,
     View,
     WorldQuantity,
+    WorldQuantityAlias,
     WorldQuantityType,
+    geo_prop,
     pose_frame_names,
+    quantity_axis_frame,
     scalar_type,
 )
 from motion_spec_dsl.classes.controller_semantics import SUBSPACE_ALIAS
 from motion_spec_dsl.classes.coordinates import const_value
 from motion_spec_dsl.classes.units import ANGLE_UNITS, DSL_UNITS
 from motion_spec_dsl.rdf.common import norm_id, scalar_id
-from motion_spec_dsl.rdf.emission import Emission, add_quantity, emit_view, owned_uri
+from motion_spec_dsl.rdf.emission import (
+    Emission,
+    add_quantity,
+    emit_scalar_quantity,
+    emit_view,
+    owned_uri,
+)
 from motion_spec_dsl.rdf.model import GEOM_DOMAIN_SPLIT, WORLD_SPECS
 from motion_spec_dsl.rdf_parser.vocab import (
     ALGO_EXT,
@@ -352,12 +363,9 @@ def emit_angle_normalization(em: Emission, owner_node: URIRef, angle_range, owne
     em.graph.add((node, RDF.type, ALGO_EXT.AngularNormalization))
     scale = math.pi / 180.0 if angle_range.unit == "deg" else 1.0
     for edge, bound_expr in (("lower", angle_range.lower), ("upper", angle_range.upper)):
-        bound = owned_uri(em, f"{name}-{edge}", owner)
-        em.graph.add((bound, RDF.type, QUDT_SCHEMA.Quantity))
-        value = const_value(bound_expr.value) * scale
-        em.graph.add((bound, QUDT_SCHEMA.value, Literal(value, datatype=XSD.double)))
-        em.graph.add((bound, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
-        em.graph.add((bound, QUDT_SCHEMA.hasQuantityKind, QUDT_QKIND.Angle))
+        bound = emit_scalar_quantity(
+            em, owned_uri(em, f"{name}-{edge}", owner), const_value(bound_expr.value) * scale, QUDT_QKIND.Angle, QUDT_UNIT.RAD
+        )
         em.graph.add((node, ALGO_EXT[f"{edge}-bound"], bound))
     em.graph.add((owner_node, ALGO_EXT.normalization, node))
 
@@ -435,6 +443,9 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
         return owned_uri(em, f"distance-{view.binary.left.name}-{view.binary.right.name}", owner)
     if isinstance(view, View) and view.norm is not None:
         quantity = view.quantity
+        vector = quantity.ref if isinstance(quantity, WorldQuantityAlias) else quantity
+        if not isinstance(vector, WorldQuantity) or view.subspace is None or view.axis is not None:
+            raise TextXSemanticError(f"norm of '{vector.name}' is no 3-vector view", **get_location(view))
         raw = str(view.subspace)
         mapped = raw if quantity.type == WorldQuantityType.Pose and raw == "position" else SUBSPACE_ALIAS.get(raw, raw)
         vector_uri = owned_uri(em, scalar_id(quantity, mapped, None), owner)
@@ -447,6 +458,19 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
         across = view.norm.across.quantity if view.norm.across is not None else None
         if isinstance(across, ContextQuantityAlias):
             across = across.ref
+        if view.norm.across is not None:
+            if not isinstance(across, ContextQuantity) or across.type != QuantityType.Direction:
+                raise TextXSemanticError(
+                    f"norm of '{vector.name}.{raw}' is taken across no direction", **get_location(view)
+                )
+            vector_frame = quantity_axis_frame(vector)
+            direction_frame = geo_prop(across.props, "as-seen-by")
+            if vector_frame != direction_frame:
+                raise TextXSemanticError(
+                    f"norm of '{vector.name}.{raw}' across '{across.name}' -- the direction is "
+                    f"seen by '{direction_frame}', the vector by '{vector_frame}'",
+                    **get_location(view),
+                )
         identifier = norm_id(quantity, mapped, across.name if across is not None else None)
         norm_uri = owned_uri(em, identifier, owner)
         add_quantity(em, norm_uri, NORM_SCALAR_TYPES[scalar_type(quantity, mapped, None)])
@@ -462,6 +486,12 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
     quantity = view.quantity
     if not isinstance(quantity, WorldQuantity):
         return owned_uri(em, quantity.name, owner)
+    if view.subspace is None and view.axis is not None:
+        raise TextXSemanticError(
+            f"'{quantity.name}' names no subspace before '.{view.axis}' -- as in "
+            f"'.linvel.{view.axis}'; a bare axis belongs on a 3-vector context quantity",
+            **get_location(view),
+        )
     if view.subspace is None and quantity.type in WHOLE_VIEW_TYPES:
         return URIRef(quantity.uri)
     subspace = str(view.subspace)

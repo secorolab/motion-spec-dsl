@@ -9,6 +9,7 @@ from scene_dsl.classes.ktree import KinematicTreeTemplate
 from scene_dsl.langs import InstancedRefScopeProvider
 from textx import get_children, get_location, get_model, get_parent_of_type, textx_isinstance
 from textx.exceptions import TextXSemanticError
+from textx.scoping import get_included_models
 
 
 def fqn(obj) -> str:
@@ -35,14 +36,10 @@ class SceneRefProvider(InstancedRefScopeProvider):
             return target
         name = obj_ref.obj_name
         tail = f".{name}"
-        model = get_model(obj)
-        models = list(model._tx_model_repository.all_models)
-        if not any(m is model for m in models):
-            models.append(model)
         # instances, not template internals, carry world identity
         matched_nodes = [
             node
-            for loaded in models
+            for loaded in get_included_models(get_model(obj))
             for node in get_children(lambda node: textx_isinstance(node, obj_ref.cls), loaded)
             if f".{fqn(node)}".endswith(tail)
             and get_parent_of_type(KinematicTreeTemplate, node) is None

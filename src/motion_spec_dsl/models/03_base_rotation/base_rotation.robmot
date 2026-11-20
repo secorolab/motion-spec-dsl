@@ -5,7 +5,7 @@ ns fsm = "https://secorolab.github.io/models/base-rotation/fsm/"
 
 exec-context (ns=app) base-rotation-exec {
     runs-scene: <table_arm_sim_scene_mjc>
-    platform:   simulation { name: "MuJoCo" }
+    platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
 }

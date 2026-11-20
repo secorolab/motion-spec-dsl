@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
-from motion_spec_dsl.classes.common import IHasNamespaceDeclare, NamedNamespaceObject
+from rdf_utils.models.textx import IHasNamespaceDeclare
+
+from motion_spec_dsl.classes.common import NamedNamespaceObject
+from motion_spec_dsl.classes.constraints import flatten_constraint_items
 from motion_spec_dsl.classes.context import QuantityType, authored_enum
 from motion_spec_dsl.classes.coordinates import const_value
 
@@ -20,7 +23,11 @@ class Model:
 
 
 class ExecutionContext(IHasNamespaceDeclare):
-    """The scene and platform a motion specification runs on."""
+    """The scene and platform a motion specification runs on.
+
+    The simulation platform is minted as the context's namespace plus the lowercased simulator
+    name; `schema:name` keeps the name as written.
+    """
 
     def __init__(self, parent, ns, name, scene, platform, config, timestep, timestep_unit) -> None:
         super().__init__(parent=parent, ns=ns, name=name)
@@ -65,10 +72,14 @@ class GuardedMotion(IHasNamespaceDeclare):
         self.context = context
         self.detects = detects
         self.sections = sections
-        by_kind = {section.kind: section for section in sections}
-        self.when = by_kind.get("when")
-        self.while_ = by_kind.get("while")
-        self.until = by_kind.get("until")
+        self.when, self.while_, self.until = sections
+        seen = set()
+        for item in flatten_constraint_items(
+            [item for section in sections for item in section.constraints]
+        ):
+            if item.name in seen:
+                raise ValueError(f"motion '{self.name}' names two constraints '{item.name}'")
+            seen.add(item.name)
 
 
 class RosActionDecl(NamedNamespaceObject):
@@ -81,14 +92,6 @@ class RosActionDecl(NamedNamespaceObject):
         self.pose_field = pose_field
         self.pose_container = pose_container
         self.pose_path = f"{pose_container}.{pose_field}" if pose_field else ""
-
-
-class SceneObjRef:
-    """A scene object a detect act targets."""
-
-    def __init__(self, parent, ref) -> None:
-        self.parent = parent
-        self.ref = ref
 
 
 class DetectDecl(NamedNamespaceObject):

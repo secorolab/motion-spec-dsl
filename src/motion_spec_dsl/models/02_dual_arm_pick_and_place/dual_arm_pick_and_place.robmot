@@ -5,7 +5,7 @@ ns fsm = "https://secorolab.github.io/models/dual-arm-pick-and-place/fsm/"
 
 exec-context (ns=app) dual-arm-pick-and-place-exec {
     runs-scene: <dual_arm_pick_and_place_scene_mjc>
-    platform:   simulation { name: "MuJoCo" }
+    platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
 }

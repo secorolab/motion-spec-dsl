@@ -28,7 +28,7 @@ RosGroup:
       name="publishers"     "{" entries+=RosTopicDecl[","] ","? "}"
     | name="subscribers"    "{" entries+=RosSubscriptionDecl[","] ","? "}"
     | name="action-clients" "{" entries+=RosActionDecl[","] ","? "}"
-    | name="action-servers" "{" entries+=RosActionServerDecl[","] ","? "}"
+    | name="action-servers" "{" entries=RosActionServerDecl ","? "}"
     | name="always"         "{" entries+=RosStandingPub[","] ","? "}"
 ;
 
@@ -99,5 +99,9 @@ DeviceKind:
 
 SimulationPlatform:
     kind="simulation"
-        "{" "name" ":" name=STRING "}"
+        "{" "name" ":" name=SimulatorKind "}"
+;
+
+SimulatorKind:
+    "MuJoCo"
 ;

@@ -6,7 +6,7 @@ ns fsm = "https://secorolab.github.io/models/dual-arm-handover/fsm/"
 
 exec-context (ns=app) dual-arm-handover-exec {
     runs-scene: <dual_arm_handover_scene_mjc>
-    platform:   simulation { name: "MuJoCo" }
+    platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
 }

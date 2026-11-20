@@ -10,8 +10,10 @@ from typing import Any
 from rdf_utils.models.vocab import URI_QUDT_QK_LENGTH, URI_QUDT_QK_MASS
 from rdf_utils.namespace import NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
-from rdflib.namespace import PROV, RDF, SDO, XSD
+from rdflib.namespace import PROV, RDF, SDO
 from rdflib.term import Literal, URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import ControllerEntry
 from motion_spec_dsl.classes.constraints import (
@@ -39,7 +41,10 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityType,
     op_tree,
 )
-from motion_spec_dsl.classes.controller_semantics import constraint_view_subspace
+from motion_spec_dsl.classes.controller_semantics import (
+    constraint_view_subspace,
+    resolved_constraint_quantity,
+)
 from motion_spec_dsl.classes.dimensions import infer
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
@@ -106,15 +111,23 @@ def emit_constraint_tolerance(
 ) -> None:
     """A constraint's `within` band, else for an equality the model-wide default of its unit family.
 
-    Validation ensures every equality ends with one. A gate's region has an interior, so it never
+    Raises when an equality ends with neither. A gate's region has an interior, so it never
     inherits the default and never trips early.
     """
     band = spec.tolerance
     owner, suffix = motion, f"{spec.name}-tolerance"
     is_equality = isinstance(spec.expr, EqualityConstraint) or spec.view.on is not None or spec.view.moving is not None
     if band is None and is_equality:
-        band = em.tolerance_defaults.get(TOLERANCE_DEFAULT_KIND.get(scalar_t, scalar_t))
+        default_kind = TOLERANCE_DEFAULT_KIND.get(scalar_t, scalar_t)
+        band = em.tolerance_defaults.get(default_kind)
         owner, suffix = em.default_ns_owner, f"default-tolerance-{scalar_t}"
+        if band is None:
+            raise TextXSemanticError(
+                f"equality constraint '{spec.name}' states no band -- an equality is only ever met "
+                f"within one; write '... within <band>' or declare a default for '{default_kind}' "
+                "in a 'tolerances' block",
+                **get_location(spec),
+            )
     if band is None:
         return
     if band.bare is None:
@@ -123,12 +136,11 @@ def emit_constraint_tolerance(
         band_node = owned_uri(em, suffix, owner)
         if band_node not in em.emitted_bands:
             em.emitted_bands.add(band_node)
-            em.graph.add((band_node, RDF.type, QUDT_SCHEMA.Quantity))
+            emit_scalar_quantity(
+                em, band_node, band.bare.value, QUDT_KIND_BY_QUANTITY_TYPE[scalar_t], DSL_UNITS[band.bare.unit].iri
+            )
             if scalar_t == QuantityType.Distance:
                 em.graph.add((band_node, RDF.type, GEOM_COORD.LinearDistanceCoordinate))
-            emit_quantity_kind(em, band_node, QUDT_KIND_BY_QUANTITY_TYPE[scalar_t])
-            em.graph.add((band_node, QUDT_SCHEMA.unit, DSL_UNITS[band.bare.unit].iri))
-            em.graph.add((band_node, QUDT_SCHEMA.value, Literal(float(band.bare.value), datatype=XSD.double)))
     em.graph.add((node, CSTR_EXT.tolerance, band_node))
 
 
@@ -202,6 +214,14 @@ def emit_constraints(
             em.graph.add((node, CSTR.quantity, speed_node))
             em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
             if view.moving is None:
+                speed = spec.expr.threshold.quantity
+                if isinstance(speed, ContextQuantityAlias):
+                    speed = speed.ref
+                if not isinstance(speed, ContextQuantity) or speed.type != QuantityType.LinearVelocity:
+                    raise TextXSemanticError(
+                        f"'{spec.name}' states a minimum speed along a path that is no linear velocity",
+                        **get_location(spec),
+                    )
                 em.graph.add((node, RDF.type, CSTR.UnilateralConstraint))
                 em.graph.add((node, RDF.type, CSTR.GreaterThanConstraint))
                 threshold = emit_context_ref_node(em, spec.expr.threshold, motion, f"{spec.name}-threshold")
@@ -221,6 +241,34 @@ def emit_constraints(
             em.graph.add((node, CSTR["reference-value"], ref_node))
             emit_constraint_tolerance(em, node, spec, motion, QuantityType.LinearVelocity)
             continue
+        world_quantity = resolved_constraint_quantity(spec)
+        if (
+            isinstance(spec.expr, (GreaterThanConstraint, LessThanConstraint, BilateralConstraint, OutsideConstraint))
+            and view_form(spec) != ViewForm.DistanceBetween
+            and view.on is None
+            and view.norm is None
+            and view.axis is None
+            and (
+                view.subspace is not None
+                or (
+                    view.quantity is not None
+                    and view.quantity.type
+                    in {WorldQuantityType.Pose, WorldQuantityType.VelocityTwist, WorldQuantityType.Wrench}
+                )
+            )
+        ):
+            raise TextXSemanticError(
+                f"constraint '{spec.name}' orders a multi-dimensional view -- select one axis "
+                "or author `distance between` two poses",
+                **get_location(spec),
+            )
+        if (
+            not spec.disabled
+            and view.binary is None
+            and world_quantity is not None
+            and constraint_view_subspace(spec) is None
+        ):
+            raise TextXSemanticError(f"constraint '{spec.name}' selects no subspace", **get_location(spec))
         qty = resolve_constraint_quantity(em, spec, world_qtys)
         axis = str(view.axis) if view.axis is not None else None
         if qty is None:

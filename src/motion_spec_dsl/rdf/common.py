@@ -7,13 +7,9 @@ from __future__ import annotations
 
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
-    BilateralConstraint,
     ConstraintSpecification,
-    EqualityConstraint,
-    GreaterThanConstraint,
-    LessThanConstraint,
-    OutsideConstraint,
     ViewForm,
+    expr_refs,
     view_form,
 )
 from motion_spec_dsl.classes.context import (
@@ -55,16 +51,7 @@ def alignment_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -
     left = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
     right = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
     stem = f"alignment-{left.name}-{right.name}"
-    expr = constraint.expr
-    if isinstance(expr, EqualityConstraint):
-        refs = [expr.reference]
-    elif isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
-        refs = [expr.threshold]
-    elif isinstance(expr, (BilateralConstraint, OutsideConstraint)):
-        refs = [expr.lower, expr.upper]
-    else:
-        refs = []
-    for ref in refs:
+    for ref in expr_refs(constraint.expr):
         # all zero targets are one geometry
         if ref.bare is not None:
             token = None if ref.bare.value == 0.0 else f"{ref.bare.value}{ref.bare.unit}"

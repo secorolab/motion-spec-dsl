@@ -11,6 +11,8 @@ from typing import Any
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.namespace import RDF
 from rdflib.term import URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.context import (
     BODY_LINE_DISTANCE_OP,
@@ -27,7 +29,7 @@ from motion_spec_dsl.classes.context import (
     op_tree,
 )
 from motion_spec_dsl.classes.coordinates import PoseCoordinate
-from motion_spec_dsl.classes.dimensions import infer, resolve_leaf
+from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer, resolve_leaf
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.classes.views import (
     POSE_KINDS,
@@ -228,6 +230,13 @@ def emit_context_ref_node(
     if isinstance(quantity, ContextQuantityAlias):
         quantity = quantity.ref
     axis = str(ref.axis) if ref.axis is not None else None
+    if ref.subspace is None and axis is not None and quantity.type not in VECTOR_COMPONENT_TYPE:
+        raise TextXSemanticError(
+            f"'{quantity.name}' is a {quantity.type} with no axis components -- a bare "
+            f"'.{axis}' selects one axis of a direction, free-vector, position, "
+            "linear-velocity, force or torque",
+            **get_location(ref),
+        )
     if ref.subspace is not None or axis is not None:
         subspace = str(ref.subspace) if ref.subspace is not None else None
         return emit_context_ref_view_node(em, quantity, subspace, axis)

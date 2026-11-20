@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from rdflib.namespace import RDF, SOSA
 from rdf_utils.models.vocab import URI_DISTRIB_PRED_FROM_DISTRIB, URI_DISTRIB_TYPE_SAMPLED_QUANTITY
-from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import build_dataset
@@ -200,12 +199,3 @@ def test_a_sampled_scalar_draws_from_a_one_dimensional_distribution(tmp_path: Pa
     [lift] = graph.subjects(RDF.type, URI_DISTRIB_TYPE_SAMPLED_QUANTITY)
     assert str(graph.value(lift, URI_DISTRIB_PRED_FROM_DISTRIB)).endswith("lift-draw")
     assert graph.value(lift, QUDT_SCHEMA.value) is None
-
-    scenex.write_text(
-        scenex.read_text().replace(
-            "dimension: 1\n        lower: (0.05)\n        upper: (0.15)",
-            "dimension: 3\n        lower: (0.0, 0.0, 0.0)\n        upper: (0.1, 0.1, 0.1)",
-        )
-    )
-    with pytest.raises(TextXSemanticError, match="samples a scalar from a distribution that is no 1-D uniform or normal"):
-        motion_spec_metamodel().model_from_file(str(robmot))

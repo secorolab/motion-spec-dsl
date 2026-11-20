@@ -24,7 +24,7 @@ from rdf_utils.namespace import (
     URL_SECORO_MM,
 )
 from rdflib import URIRef
-from rdflib.namespace import SOSA, DefinedNamespace, Namespace
+from rdflib.namespace import SOSA, TIME, DefinedNamespace, Namespace
 
 URI_CR2B_MM = f"{URL_COMP_ROB2B}/metamodels"
 URI_SECORO_MM = URL_SECORO_MM
@@ -536,27 +536,6 @@ class QKIND_EXT(DefinedNamespace):
     LinearJerk: URIRef
 
     _NS = Namespace(f"{URI_SECORO_MM}/qudt/quantity-kind#")
-
-
-class TIME(DefinedNamespace):
-    Instant: URIRef
-    TimePosition: URIRef
-    ProperInterval: URIRef
-    Duration: URIRef
-    TRS: URIRef
-    unitSecond: URIRef
-
-    inTimePosition: URIRef
-    hasTime: URIRef
-    hasTRS: URIRef
-    numericPosition: URIRef
-    hasBeginning: URIRef
-    hasEnd: URIRef
-    hasDuration: URIRef
-    numericDuration: URIRef
-    unitType: URIRef
-
-    _NS = Namespace("http://www.w3.org/2006/time#")
 
 
 class MOT(DefinedNamespace):

@@ -20,7 +20,12 @@ from motion_spec_dsl.classes.context import (
 
 
 class ConstraintSpecification(NamedNamespaceObject):
-    """A view compared against a reference, satisfied within its own band or the kind's default."""
+    """A view compared against a reference, satisfied within its own band or the kind's default.
+
+    A path driver and a geometry hold compare nothing; a progress guard is one-sided. A path
+    constrains geometry, not timing: `moving ... along ... with` drives the motion and
+    `keeping ... on` holds it on the geometry, while `progress ... along` only guards continuation.
+    """
 
     def __init__(self, parent, disabled, name, view, expr, tolerance) -> None:
         super().__init__(parent=parent, name=name)
@@ -28,6 +33,28 @@ class ConstraintSpecification(NamedNamespaceObject):
         self.view = view
         self.expr = expr
         self.tolerance = tolerance
+        driver, geometry, guard = view.moving, view.on, view.progress
+        if driver is not None or geometry is not None:
+            if expr is not None:
+                raise ValueError(
+                    f"'{self.name}' holds a path's geometry, which is its reference -- drop the "
+                    "comparison"
+                )
+        elif guard is not None and not isinstance(expr, GreaterThanConstraint):
+            raise ValueError(
+                f"'{self.name}' guards progress along a path -- a guard is one-sided, use 'more "
+                "than'"
+            )
+        if (
+            geometry is not None
+            and driver is None
+            and guard is None
+            and (str(view.subspace) not in ("position", "orientation") or view.axis is not None)
+        ):
+            raise ValueError(
+                f"'{self.name}' holds neither '.position' nor '.orientation' on the path -- they "
+                "are separate control laws, and the tangent belongs to the driver"
+            )
 
 
 class GoalStatusConstraint(NamedNamespaceObject):
@@ -178,3 +205,14 @@ class OutsideConstraint:
         self.parent = parent
         self.lower = lower
         self.upper = upper
+
+
+def expr_refs(expr) -> list:
+    """The context refs a constraint expression compares against: reference, threshold, or both bounds."""
+    if isinstance(expr, EqualityConstraint):
+        return [expr.reference]
+    if isinstance(expr, (GreaterThanConstraint, LessThanConstraint)):
+        return [expr.threshold]
+    if isinstance(expr, (BilateralConstraint, OutsideConstraint)):
+        return [expr.lower, expr.upper]
+    return []

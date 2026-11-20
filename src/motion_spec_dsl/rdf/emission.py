@@ -12,13 +12,13 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
+from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.graph import Dataset
 from rdflib.namespace import RDF, XSD, Namespace
 from rdflib.term import Literal, URIRef
 from textx.scoping import get_included_models
 
-from motion_spec_dsl.classes.common import IHasNamespaceDeclare
 from motion_spec_dsl.classes.constraint_handler import ConstraintHandler, ControllerAlias
 from motion_spec_dsl.classes.constraints import ConstraintSpecification
 from motion_spec_dsl.classes.context import ContextQuantityAlias, QuantityType

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from textx import get_parent_of_type
+
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
     ConstraintSpecification,
@@ -38,7 +40,6 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityAlias,
     WorldQuantityType,
     geo_prop,
-    geo_prop_value,
     geometric_operand_kind,
     op_tree,
     path_pose_endpoints,
@@ -160,10 +161,7 @@ def owning_motion(constraint: ConstraintSpecification):
     """The motion whose section holds a constraint; for a derived scalar, the context declaring it."""
     if isinstance(constraint.parent, ContextQuantity):
         return constraint.parent.parent
-    section = constraint.parent
-    while not isinstance(section, ConstraintSection):
-        section = section.parent
-    return section.parent
+    return get_parent_of_type(ConstraintSection, constraint).parent
 
 
 def derived_view_constraint(quantity: ContextQuantity) -> ConstraintSpecification:
@@ -238,7 +236,7 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
             (binary.right, form != ViewForm.Alignment),
         ):
             operand = ref.ref if isinstance(ref, ContextQuantityAlias) else ref
-            direction = geo_prop_value(operand.props, GeometricPropKey.Normal) if is_plane else operand
+            direction = operand.direction if is_plane else operand
             direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
             frames.append(geo_prop(direction.props, "as-seen-by") or geo_prop(direction.props, "wrt"))
         return existing_world_pose(world_quantities, frames[0], frames[1])
@@ -248,18 +246,18 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
     primitive = binary.right.ref if isinstance(binary.right, ContextQuantityAlias) else binary.right
     if op_type in LINE_LINE_OPS:
         line_a = binary.left.ref if isinstance(binary.left, ContextQuantityAlias) else binary.left
-        direction = geo_prop_value(line_a.props, GeometricPropKey.Along)
+        direction = line_a.direction
         direction = direction.ref if isinstance(direction, ContextQuantityAlias) else direction
         frame = geo_prop(direction.props, "as-seen-by")
         pairs = [
-            GeoPropPair(None, GeometricPropKey.Of, frame=geo_prop(primitive.props, "of")),
+            GeoPropPair(None, GeometricPropKey.Of, frame=str(primitive.of.uri)),
             GeoPropPair(None, GeometricPropKey.Wrt, frame=frame),
             GeoPropPair(None, GeometricPropKey.AsSeenBy, frame=frame),
         ]
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, GeometricProps(None, pairs))
     point = distance_operand(binary.left, world_quantities)
     point_wrt = pose_frame_names(point)[1]
-    primitive_frame = geo_prop(primitive.props, "of")
+    primitive_frame = str(primitive.of.uri)
     if op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt:
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, point.props)
     origin = existing_world_pose(world_quantities, primitive_frame, point_wrt)
