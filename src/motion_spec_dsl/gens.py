@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 SECORO AG (secoro.uni-bremen.de)
 # Author: Vamsi Kalagaturu
-"""Generate a motion specification's one RDF document: its manifest, model and provenance."""
+"""Generate a motion specification's one RDF document: its model and provenance."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from rdf_utils.resolver import install_resolver
 from rdflib import PROV, Dataset, URIRef
 
 from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
-from motion_spec_dsl.vocab import SHAPES
+from motion_spec_dsl.vocab import APP, SHAPES
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +61,7 @@ def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None
         log.propagate = False
     output_dir = Path(output_path) if output_path else Path(model._tx_filename).parent
     dataset_format = DatasetFormat(kwargs.get("format", DatasetFormat.JSON_LD))
+    install_resolver()
     generate(
         model,
         output_dir / f"{Path(model._tx_filename).stem}.{dataset_format.extension}",
@@ -71,8 +72,9 @@ def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None
 def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> Dataset:
     """Write the model's one RDF document to PATH and return it as a dataset.
 
-    The document's named graphs are the application manifest, the model and the DSL's
-    provenance bundle. DATASET_FORMAT is one of `DatasetFormat`.
+    The document's named graphs are the model, which names the SHACL shapes it must conform to
+    (`app:constraints`), and the DSL's provenance bundle. DATASET_FORMAT is one of
+    `DatasetFormat`.
     """
     dataset_format = DatasetFormat(dataset_format)
     document = Dataset(default_union=True)
@@ -86,29 +88,16 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     for activity in bundle.objects(graph_id, PROV.wasGeneratedBy):
         bundle.add((activity, PROV.wasAssociatedWith, scene_dsl.purl))
     path.parent.mkdir(parents=True, exist_ok=True)
-    terms = {term for triple in document.graph(graph_id) for term in triple if isinstance(term, URIRef)}
-    shapes = {
+    model_graph = document.graph(graph_id)
+    terms = {term for triple in model_graph for term in triple if isinstance(term, URIRef)}
+    # the shapes of every vocabulary the model uses: it is checked against what it states
+    for shape in {
         shape
         for namespace, files in SHAPES.items()
         if any(term in namespace for term in terms)
         for shape in files
-    }
-    manifest = {
-        "@context": {
-            "@version": 1.1,
-            "app": "https://comp-rob2b.github.io/metamodels/application/",
-            "constraints": {
-                "@id": "app:constraints",
-                "@type": "@id",
-                "@container": "@set",
-                "@context": {"@base": "https://comp-rob2b.github.io/metamodels/"},
-            },
-        },
-        "@id": "https://secorolab.github.io/models/generated/",
-        "@graph": [{"constraints": list(shapes)}],
-    }
-    document.parse(data=json.dumps(manifest), format="json-ld")
-    install_resolver()
+    }:
+        model_graph.add((graph_id, APP["constraints"], URIRef(shape)))
     check_shacl_constraints(bundle, {URL_MM_PROV_SHACL: "turtle", URL_MM_PROV_EXT_SHACL: "turtle"})
     path.write_text(document.serialize(format=dataset_format, indent=2, auto_compact=True))
     log.info("wrote %s", path)

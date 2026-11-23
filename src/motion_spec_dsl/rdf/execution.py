@@ -93,9 +93,7 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         if not path.is_absolute():
             declared_in = add_file_entity(em.graph, None, get_location(context)["filename"])
             root = resolve_location(em.graph, declared_in)
-        config = add_file_entity(em.graph, root, path)
-        em.graph.add((node, EXEC["has-config"], config))
-        em.config_resource = config
+        em.config_resource = add_file_entity(em.graph, root, path)
     if is_simulation:
         simulator = context.namespace[context.platform.name.lower()]
         em.graph.add((simulator, RDF.type, SOSA.Platform))

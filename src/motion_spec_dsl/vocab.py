@@ -48,9 +48,7 @@ class EST(DefinedNamespace):
 
 
 class APP(DefinedNamespace):
-    path: URIRef
-
-    _extras = ["command-type", "constraints", "import", "iri-map", "order"]
+    _extras = ["command-type", "constraints", "order"]
 
     _NS = Namespace(f"{URI_CR2B_MM}/application/")
 
@@ -81,7 +79,6 @@ class EXEC(DefinedNamespace):
     realizes: URIRef
 
     _extras = [
-        "has-config",
         "has-mapping",
         "maps",
         "has-body",
