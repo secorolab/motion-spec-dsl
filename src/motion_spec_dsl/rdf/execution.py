@@ -9,6 +9,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from rdf_utils import MediaType
 from rdf_utils.models.prov import add_file_entity, resolve_location
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdflib.namespace import RDF, RDFS, SDO, SSN
@@ -93,7 +94,7 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
         if not path.is_absolute():
             declared_in = add_file_entity(em.graph, None, get_location(context)["filename"])
             root = resolve_location(em.graph, declared_in)
-        em.config_resource = add_file_entity(em.graph, root, path)
+        em.config_resource = add_file_entity(em.graph, root, path, fmt=MediaType.TOML)
     if is_simulation:
         simulator = context.namespace[context.platform.name.lower()]
         em.graph.add((simulator, RDF.type, SOSA.Platform))
