@@ -4,3 +4,8 @@ home = [0.6108, 1.1514, 3.1867, -1.7031, 0.6447, 1.363, -0.2045]
 
 [agents.arm2]
 home = [0.09, 0.64, 3.1416, -1.24, 0.0, -1.2616, 0.0]
+
+# The simulation clock on /clock, every step [Hz]: the acceptance test's coordinator runs on it,
+# so its stamps are the run's own.
+[ros.clock]
+rate = 1000.0

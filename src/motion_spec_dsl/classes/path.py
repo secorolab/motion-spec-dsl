@@ -16,7 +16,7 @@ class Figure8Spec:
         self.anchor = anchor
         self.radius = radius
         self.plane_normal = plane_normal
-        self.form = form or "gerono"
+        self.form = form
 
 
 class PathValue:
@@ -40,7 +40,7 @@ class ProfileSpec:
         self.max_acceleration = max_acceleration
         self.measured_velocity = measured_velocity
         self.max_jerk = max_jerk
-        self.shape = shape or "trapezoidal"
+        self.shape = shape
 
 
 class AdmittanceSpec:
@@ -75,13 +75,25 @@ class AdmittanceSpec:
         self.max_velocity = const_value(max_velocity)
         self.max_velocity_unit = max_velocity_unit
         # zero: unbounded excursion, deadband off
-        self.max_excursion = abs(const_value(max_excursion)) if max_excursion else 0.0
+        self.max_excursion = const_value(max_excursion) if max_excursion else 0.0
         self.max_excursion_unit = max_excursion_unit
-        self.deadband = abs(const_value(deadband)) if deadband else 0.0
+        self.deadband = const_value(deadband) if deadband else 0.0
         self.deadband_unit = deadband_unit
         self.release_threshold = (
-            abs(const_value(release_threshold)) if release_threshold else self.deadband
+            const_value(release_threshold) if release_threshold else self.deadband
         )
+        # magnitudes: a negative one is a mistake, not a sign to drop
+        negative = [
+            name
+            for name, value in (
+                ("max-excursion", self.max_excursion),
+                ("deadband", self.deadband),
+                ("release-threshold", self.release_threshold),
+            )
+            if value < 0.0
+        ]
+        if negative:
+            raise ValueError(f"admittance {', '.join(negative)} must not be negative")
         self.release_threshold_unit = release_threshold_unit
         if self.release_threshold > self.deadband:
             raise ValueError(

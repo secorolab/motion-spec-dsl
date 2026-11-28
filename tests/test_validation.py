@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib import Graph
+from rdflib.collection import Collection
 from rdflib.namespace import RDF
 from support import (
     BASE,
@@ -23,18 +24,22 @@ from textx.exceptions import TextXError
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
-from motion_spec_dsl.vocab import AGN, EST, QUDT_SCHEMA
+from motion_spec_dsl.vocab import AGN, EST, QUDT_SCHEMA, SLV, SLV_EXT
 
 PICK = MODELS / "01_pick_and_place" / "pick_and_place.robmot"
 ARC = MODELS / "06_arc_tracing_with_admittance" / "arc_tracing_with_admittance.robmot"
+MODES = MODELS / "09_pick_and_place_control_modes" / "pick_and_place_control_modes.robmot"
+IVK = "            algorithm: ivk\n"
 ESTIMATED = """,
         wrench press-wrench {
+            measured,
             ref-point:      <ft_tree.wrist_ft_body.wrist_ft_site>,
             as-seen-by:     <kinova.base_link.base_link_origin>,
             estimated-from: <agents.arm1> { gain: 30.0 Hz, filter: 0.5 }%s
         }"""
 PRESS_WRENCH = """,
         wrench press-wrench {
+            commanded,
             of:         <gripper.g_base.g_pinch>,
             ref-point:  <gripper.g_base.g_pinch>,
             as-seen-by: <kinova.base_link.base_link_origin>
@@ -197,6 +202,12 @@ REJECTIONS = [
         "is a joint, which moves in no Cartesian direction",
         id="controlled_expression_over_joints",
     ),
+    pytest.param(
+        MODES,
+        [(IVK, "            algorithm: ivk nso\n")],
+        "requires nullspace-target, nullspace-weights",
+        id="ivk_method_missing_required_setting",
+    ),
 ]
 
 
@@ -208,6 +219,26 @@ def test_an_invalid_model_is_rejected(model, edits, message) -> None:
         source = source.replace(old, new, 1)
     with pytest.raises((TextXError, ValueError), match=message):
         create_motion_spec_model_graph(motion_spec_metamodel().model_from_str(source, file_name=str(model)), Graph())
+
+
+def test_an_ivk_method_is_the_solver_with_the_settings_it_states() -> None:
+    """A scalar is a dimensionless quantity, the iteration count an integer, task weights a list."""
+    source = MODES.read_text().replace(
+        IVK,
+        "            algorithm: ivk wdls { damping: 0.05, maximum-iterations: 300,"
+        " task-weights: (1.0, 1.0, 1.0, 0.5, 0.5, 0.5) }\n",
+        1,
+    )
+    model = motion_spec_metamodel().model_from_str(source, file_name=str(MODES))
+    graph = create_motion_spec_model_graph(model, Graph())
+    solver = graph.value(predicate=SLV.solver, object=SLV_EXT.InverseVelocityWeightedDampedLeastSquares)
+
+    assert solver is not None
+    damping = graph.value(solver, SLV_EXT.damping)
+    assert graph.value(damping, QUDT_SCHEMA.value).toPython() == 0.05
+    assert graph.value(solver, SLV_EXT["maximum-iterations"]).toPython() == 300
+    weights = Collection(graph, graph.value(solver, SLV_EXT["task-weights"]))
+    assert [weight.toPython() for weight in weights] == [1.0, 1.0, 1.0, 0.5, 0.5, 0.5]
 
 
 def test_an_estimated_wrench_names_its_observer() -> None:

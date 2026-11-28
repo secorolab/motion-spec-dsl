@@ -76,7 +76,7 @@ QuantityContextDecl:
 ContextDeclName: "pre" | "spec" | "post" ;
 
 WorldQuantityItem:
-    WorldQuantityAlias | WorldQuantity
+    WorldGravity | WorldQuantityAlias | WorldQuantity
 ;
 
 WorldQuantityAlias:

@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/drawer-opening/fsm/"
 
 evt loop (ns=fsm) drawer_opening_fsm_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_STAGE1_ENTERED,
     evt E_AT_PRE1,
     evt E_AT_HANDLE1,
@@ -33,6 +34,7 @@ fsm (ns=fsm) drawer_opening_fsm {
 
     states {
         S_START,
+        S_WAIT,
         S_STAGE1,
         S_APPROACH1,
         S_GRASP1,
@@ -53,7 +55,8 @@ fsm (ns=fsm) drawer_opening_fsm {
     end:   <S_DONE>
 
     transitions {
-        T_START_STAGE1      { from: <S_START>,     to: <S_STAGE1> },
+        T_START_WAIT        { from: <S_START>,     to: <S_WAIT> },
+        T_WAIT_STAGE1       { from: <S_WAIT>,      to: <S_STAGE1> },
         T_STAGE1_APPROACH1  { from: <S_STAGE1>,    to: <S_APPROACH1> },
         T_APPROACH1_GRASP1  { from: <S_APPROACH1>, to: <S_GRASP1> },
         T_GRASP1_PULL1      { from: <S_GRASP1>,    to: <S_PULL1> },
@@ -71,7 +74,8 @@ fsm (ns=fsm) drawer_opening_fsm {
     }
 
     reactions {
-        R_STEP_START     { when: <drawer_opening_fsm_events.E_STEP>,          do: <T_START_STAGE1>,     fires { <drawer_opening_fsm_events.E_STAGE1_ENTERED> } },
+        R_STEP_START     { when: <drawer_opening_fsm_events.E_STEP>,          do: <T_START_WAIT>,       fires { <drawer_opening_fsm_events.E_STAGE1_ENTERED> } },
+        R_GOAL           { when: <drawer_opening_fsm_events.E_GOAL>,          do: <T_WAIT_STAGE1>,      fires { <drawer_opening_fsm_events.E_STAGE1_ENTERED> } },
         R_AT_PRE1        { when: <drawer_opening_fsm_events.E_AT_PRE1>,       do: <T_STAGE1_APPROACH1> },
         R_AT_HANDLE1     { when: <drawer_opening_fsm_events.E_AT_HANDLE1>,    do: <T_APPROACH1_GRASP1> },
         R_GRASPED1       { when: <drawer_opening_fsm_events.E_GRASPED1>,      do: <T_GRASP1_PULL1>,     fires { <drawer_opening_fsm_events.E_PULL1_ENTERED> } },

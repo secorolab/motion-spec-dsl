@@ -7,7 +7,15 @@ from rdf_utils.models.textx import IHasParent
 from rdflib import Namespace, URIRef
 
 
-class NamedNamespaceObject(IHasParent):
+class IDerivesNodes:
+    """An element that names the nodes it derives -- its error, its operators, its signals --
+    under its own IRI, so each stays its own however many elements share a name."""
+
+    def derived_uri(self, role: str) -> URIRef:
+        return URIRef(f"{self.uri}/{role}")
+
+
+class NamedNamespaceObject(IHasParent, IDerivesNodes):
     """A named DSL object whose IRI is its parent's namespace plus its parent's and its own name."""
 
     # aliases may read this before textX init

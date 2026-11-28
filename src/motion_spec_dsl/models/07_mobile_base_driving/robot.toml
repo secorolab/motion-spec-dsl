@@ -6,3 +6,8 @@ wheel_diameter = [0.1047, 0.1047, 0.1047, 0.1047, 0.1047, 0.1047, 0.1047, 0.1047
 
 # Castor alignment, scaled by the wrench: at 0.05 a reversal yaws the base 0.22 rad/s, at 0.2 it stays in band.
 w_align = [0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2]
+
+# The simulation clock on /clock, every step [Hz]: the acceptance test's coordinator runs on it,
+# so its stamps are the run's own.
+[ros.clock]
+rate = 1000.0

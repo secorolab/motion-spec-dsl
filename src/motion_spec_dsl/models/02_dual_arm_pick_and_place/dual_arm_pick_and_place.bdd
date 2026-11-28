@@ -1,0 +1,95 @@
+import "dual_arm_pick_and_place.scene"
+
+ns acc = "https://secorolab.github.io/models/dual-arm-pick-and-place/acceptance/"
+ns fsm = "https://secorolab.github.io/models/dual-arm-pick-and-place/fsm/"
+
+Task (ns=acc) dual-arm-pick-place-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own events, published by the monitors that raise them once both arms are there: the
+// pick runs from the grippers arriving above the cubes until they hold them, the place from the
+// pre-place gate until both grippers have let go.
+Event (ns=fsm) E_PICK_READY
+Event (ns=fsm) E_LIFT_READY
+Event (ns=fsm) E_PLACE_READY
+Event (ns=fsm) E_RETREAT_READY
+
+Scenario Template (ns=acc) dual-arm-pick-place-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <dual-arm-pick-place-task>
+
+    var robot
+    var target-object
+    var pick-workspace
+    var place-workspace
+    var second-robot
+    var second-object
+    var second-pick-workspace
+    var second-place-workspace
+
+    Given:
+        (
+            object-at-pick: holds(
+                <target-object> is located at <pick-workspace>,
+                before <E_PICK_READY>
+            )
+            and
+            second-object-at-pick: holds(
+                <second-object> is located at <second-pick-workspace>,
+                before <E_PICK_READY>
+            )
+        )
+
+    When:
+        Behaviour (ns=acc) dual-arm-pick-place-behaviour {
+            duration: from <E_PICK_READY> until <E_RETREAT_READY>
+            <robot> picks <target-object> and places at <place-workspace>
+        }
+
+    Then:
+        (
+            object-held: holds(
+                pred(
+                    '"{rob}" does not drop "{obj}"',
+                    rob=<robot>, obj=<target-object>
+                ),
+                from <E_LIFT_READY> until <E_PLACE_READY>
+            )
+            and
+            second-object-held: holds(
+                pred(
+                    '"{rob}" does not drop "{obj}"',
+                    rob=<second-robot>, obj=<second-object>
+                ),
+                from <E_LIFT_READY> until <E_PLACE_READY>
+            )
+            and
+            object-at-place: holds(
+                <target-object> is located at <place-workspace>,
+                after <E_RETREAT_READY>
+            )
+            and
+            second-object-at-place: holds(
+                <second-object> is located at <second-place-workspace>,
+                after <E_RETREAT_READY>
+            )
+        )
+}
+
+User Story (ns=acc) dual-arm-pick-place-story {
+    As A "Robot behaviour developer"
+    I Want "Two facing arms to each pick their own cube off the table and place it beside them"
+    So That "I can verify the motion specification's observable outcome for both arms"
+
+    Scenarios:
+        Scenario nominal-dual-arm-pick-place {
+            template: <dual-arm-pick-place-template>
+            scene: <dual_arm_pick_and_place_scene>
+
+            variation:
+            | <dual-arm-pick-place-template.target-object> | <dual-arm-pick-place-template.pick-workspace> | <dual-arm-pick-place-template.place-workspace> | <dual-arm-pick-place-template.robot> | <dual-arm-pick-place-template.second-object> | <dual-arm-pick-place-template.second-pick-workspace> | <dual-arm-pick-place-template.second-place-workspace> | <dual-arm-pick-place-template.second-robot> |
+            |---|
+            | <objects.cube> | <workspaces.pick1_ws> | <workspaces.place1_ws> | <agents.arm1> | <objects.cube2> | <workspaces.pick2_ws> | <workspaces.place2_ws> | <agents.arm2> |
+        }
+}

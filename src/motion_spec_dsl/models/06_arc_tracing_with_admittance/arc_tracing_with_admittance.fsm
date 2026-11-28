@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/arc-tracing-with-admittance/fsm/"
 
 evt loop (ns=fsm) arc_tracing_with_admittance_fsm_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_RUN_STARTED,
     evt E_HOME_SETTLED,
     evt E_CONTACT,
@@ -23,6 +24,7 @@ fsm (ns=fsm) arc_tracing_with_admittance_fsm {
 
     states {
         S_START,
+        S_WAIT,
         S_HOME,
         S_TOUCHDOWN,
         S_FORWARD,
@@ -37,7 +39,8 @@ fsm (ns=fsm) arc_tracing_with_admittance_fsm {
     end:   <S_DONE>
 
     transitions {
-        T_START_HOME        { from: <S_START>,      to: <S_HOME> },
+        T_START_WAIT        { from: <S_START>,      to: <S_WAIT> },
+        T_WAIT_HOME         { from: <S_WAIT>,       to: <S_HOME> },
         T_HOME_TOUCHDOWN    { from: <S_HOME>,       to: <S_TOUCHDOWN> },
         T_TOUCHDOWN_FORWARD { from: <S_TOUCHDOWN>,  to: <S_FORWARD> },
         T_FORWARD_ARC       { from: <S_FORWARD>,    to: <S_ARC> },
@@ -50,8 +53,13 @@ fsm (ns=fsm) arc_tracing_with_admittance_fsm {
     reactions {
         R_STEP_START {
             when: <arc_tracing_with_admittance_fsm_events.E_STEP>,
-            do:   <T_START_HOME>,
+            do:   <T_START_WAIT>,
             fires { <arc_tracing_with_admittance_fsm_events.E_RUN_STARTED>, <arc_tracing_with_admittance_fsm_events.E_HOME_ENTERED> }
+        },
+        R_GOAL {
+            when: <arc_tracing_with_admittance_fsm_events.E_GOAL>,
+            do:   <T_WAIT_HOME>,
+            fires { <arc_tracing_with_admittance_fsm_events.E_HOME_ENTERED> }
         },
         R_HOME_SETTLED {
             when: <arc_tracing_with_admittance_fsm_events.E_HOME_SETTLED>,

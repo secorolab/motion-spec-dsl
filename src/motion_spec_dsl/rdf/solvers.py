@@ -5,15 +5,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
-from rdflib.namespace import PROV, RDF, XSD
+from rdflib.collection import Collection
+from rdflib.namespace import PROV, RDF, XSD, split_uri
 from rdflib.term import Literal, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
+    COMMANDED_SUBSPACE_BY_KIND,
     CommandForwardingSolver,
     ConstraintHandler,
     ControllerEntry,
@@ -28,33 +30,43 @@ from motion_spec_dsl.classes.context import (
     JOINT_SCALAR_TYPES,
     ContextQuantity,
     QuantityType,
+    SubSpace,
+    WorldQuantity,
     WorldQuantityType,
     geo_prop,
     scalar_type,
     seen_by_frame,
 )
+from motion_spec_dsl.classes.coordinates import const_value
 from motion_spec_dsl.classes.motion_spec import GuardedMotion
-from motion_spec_dsl.classes.units import DSL_UNITS
-from motion_spec_dsl.rdf.common import AXIS_VECTORS, gradient_scalar_id
-from motion_spec_dsl.rdf.emission import Emission, add_quantity, declared_uri, owned_uri
+from motion_spec_dsl.classes.views import constraint_kind
+from motion_spec_dsl.rdf.common import AXIS_VECTORS
+from motion_spec_dsl.rdf.emission import Emission, add_quantity
 from motion_spec_dsl.rdf.expressions import emit_context_ref_node
 from motion_spec_dsl.rdf.geometry import (
     emit_direction_coordinate,
-    emit_pose_to_direction,
     emit_wrench_coordinate,
     emit_zero_position_coordinate,
 )
 from motion_spec_dsl.rdf.handlers import emit_saturation, error_quantity
 from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
+from motion_spec_dsl.rdf.quantities import path_geometry_node
 from motion_spec_dsl.vocab import (
     AGN,
+    ALGO_EXT,
+    CSTR,
     CSTR_HDL,
     CSTR_HDL_EXT,
     GEOM_COORD,
     GEOM_ENT,
+    GEOM_EXT,
+    GEOM_OP_EXT,
     KC_OP,
     KC_OP_EXT,
     KC_STAT,
+    MAP,
+    MAP_EXT,
+    MOT,
     QUDT_QKIND,
     QUDT_SCHEMA,
     RBDYN_OP,
@@ -78,6 +90,24 @@ SERIAL_CHAIN_ALGORITHM_RDF = {
     "IVK": KC_OP_EXT.InverseVelocityKinematics,
 }
 
+# KDL's ChainIkSolverVel_* by the method an `ivk` solver names
+VELOCITY_IK_METHODS = {
+    "pinv": SLV_EXT.InverseVelocityPseudoInverse,
+    "givens": SLV_EXT.InverseVelocityGivens,
+    "nso": SLV_EXT.InverseVelocityNullSpaceOptimization,
+    "wdls": SLV_EXT.InverseVelocityWeightedDampedLeastSquares,
+}
+# (settings the method takes, settings it needs): nso's constructor takes its target and weights
+VELOCITY_IK_SETTINGS = {
+    "pinv": ({"tolerance", "maximum-iterations"}, set()),
+    "givens": (set(), set()),
+    "nso": (
+        {"tolerance", "maximum-iterations", "nullspace-target", "nullspace-weights", "nullspace-gain"},
+        {"nullspace-target", "nullspace-weights"},
+    ),
+    "wdls": ({"tolerance", "maximum-iterations", "damping", "task-weights", "joint-weights"}, set()),
+}
+
 
 def emit_force_command_wrench(
     em: Emission,
@@ -86,46 +116,79 @@ def emit_force_command_wrench(
     quantity: Any,
     motion: GuardedMotion,
 ) -> URIRef:
-    """A force controller's command wrench, from its control signal along an axis or a runtime direction."""
-    signal = declared_uri(f"force-{controller.name}", controller)
+    """A force controller's command wrench, from its control signal along an axis or a runtime direction.
+
+    Raises:
+        TextXSemanticError: the controller drives a `distance between`, which states no line of
+            action and no point a force acts at.
+    """
+    if spec.view_form == ViewForm.DistanceBetween:
+        raise TextXSemanticError(
+            f"force controller '{controller.name}' drives '{spec.name}', a distance between two "
+            "poses -- a distance is a magnitude: it states neither the line a force acts along "
+            "nor the point it acts at; drive `norm of <pose>.position` instead, with the pose of "
+            "the moving point wrt the reference",
+            **get_location(controller),
+        )
+    signal = controller.derived_uri(f"force-{controller.name}")
     add_quantity(em, signal, QuantityType.Force)
     em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
     axis = str(spec.view.axis) if spec.view.axis is not None else None
     constraint_quantity = em.constraint_quantities[spec]
     expression_plan = em.expression_plans.get(constraint_quantity)
     if expression_plan is not None:
-        as_seen_by, direction_node, point_node = expression_plan.frame, expression_plan.gradient, expression_plan.frame
+        as_seen_by, direction_node = expression_plan.frame, expression_plan.gradient
+        point_node = em.scene_frames[str(expression_plan.frame)].origin_uri
     else:
-        as_seen_by = owned_uri(em, seen_by_frame(quantity), quantity)
-        direction_node = declared_uri(f"direction-{controller.name}", controller)
-        if quantity.type == WorldQuantityType.Pose and spec.view_subspace == "distance" and axis is None:
-            emit_pose_to_direction(em, direction_node, constraint_quantity, as_seen_by, motion, controller.name)
+        as_seen_by = URIRef(seen_by_frame(quantity))
+        direction_node = controller.derived_uri(f"direction-{controller.name}")
+        if controller.direction is not None and axis is not None:
+            raise TextXSemanticError(
+                f"force controller '{controller.name}' states both an axis and 'along' -- a force "
+                "has one line of action",
+                **get_location(controller),
+            )
+        if controller.direction is not None:
+            direction = controller.direction.quantity.resolved
+            if seen_by_frame(direction) != str(as_seen_by):
+                raise TextXSemanticError(
+                    f"force controller '{controller.name}' pushes along '{direction.name}', seen by "
+                    f"{seen_by_frame(direction)}, but its force is seen by {as_seen_by} -- state "
+                    "the direction in the force's frame",
+                    **get_location(controller),
+                )
+            direction_node = URIRef(direction.uri)
         elif axis is not None:
             emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         else:
-            gradient = gradient_scalar_id(quantity, spec)
-            if gradient is None:
+            if spec not in em.gradient_nodes:
                 raise TextXSemanticError(
-                    f"force controller '{controller.name}' has no line of action -- it needs an axis or a distance",
+                    f"force controller '{controller.name}' has no line of action -- it needs an "
+                    "axis or 'along <direction>'",
                     **get_location(controller),
                 )
-            direction_node = owned_uri(em, gradient, motion)
+            direction_node = em.gradient_nodes[spec]
         of_name = geo_prop(quantity.props, "of")
-        point_node = owned_uri(em, of_name, quantity) if of_name is not None else as_seen_by
-    position_node = declared_uri(f"position-force-{controller.name}", controller)
+        if of_name is None:
+            raise TextXSemanticError(
+                f"force controller '{controller.name}' drives '{quantity.name}', which states no "
+                "'of' -- a force is applied at a point",
+                **get_location(controller),
+            )
+        point_node = em.scene_frames[str(of_name)].origin_uri
+    position_node = controller.derived_uri(f"position-force-{controller.name}")
     emit_zero_position_coordinate(em, position_node, point_node, as_seen_by)
     is_commanded_wrench = (
         quantity is not None
         and quantity.type == WorldQuantityType.Wrench
-        and geo_prop(quantity.props, "ft-sensor") is None
-        and geo_prop(quantity.props, "estimated-from") is None
+        and any(str(pair.key) == "commanded" for pair in quantity.props.pairs)
     )
     if is_commanded_wrench:
         wrench_node = URIRef(quantity.uri)
     else:
-        wrench_node = declared_uri(f"wrench-force-{controller.name}", controller)
+        wrench_node = controller.derived_uri(f"wrench-force-{controller.name}")
         emit_wrench_coordinate(em, wrench_node, point_node, as_seen_by)
-    op_node = declared_uri(f"compute-wrench-force-{controller.name}", controller)
+    op_node = controller.derived_uri(f"compute-wrench-force-{controller.name}")
     em.graph.add((op_node, RDF.type, RBDYN_OP.WrenchFromPositionDirectionAndMagnitude))
     em.graph.add((op_node, RBDYN_OP.magnitude, signal))
     em.graph.add((op_node, RBDYN_OP.direction, direction_node))
@@ -152,37 +215,36 @@ def emit_moment_command_wrench(
     if expression_plan is not None:
         as_seen_by = expression_plan.frame
     else:
-        as_seen_by = owned_uri(em, seen_by_frame(quantity), quantity)
+        as_seen_by = URIRef(seen_by_frame(quantity))
     axes = [axis for _subspace, axis in command.controlled_axes if axis is not None]
     if expression_plan is not None or (spec.view_form == ViewForm.Alignment and not spec.alignment_is_pointwise):
         axes = []
-    position_node = declared_uri(f"position-moment-{controller.name}", controller)
-    emit_zero_position_coordinate(em, position_node, as_seen_by, as_seen_by)
+    position_node = controller.derived_uri(f"position-moment-{controller.name}")
+    emit_zero_position_coordinate(em, position_node, em.scene_frames[str(as_seen_by)].origin_uri, as_seen_by)
     couples = []
     if not axes:
         if expression_plan is not None:
             gradient = expression_plan.gradient
         else:
-            gradient_id = gradient_scalar_id(quantity, spec)
-            if gradient_id is None:
+            if spec not in em.gradient_nodes:
                 raise TextXSemanticError(
                     f"moment controller '{controller.name}' has no axis of action -- it needs an axis or an angle",
                     **get_location(controller),
                 )
-            gradient = owned_uri(em, gradient_id, motion)
-        couples.append((controller.name, gradient, owned_uri(em, f"moment-{controller.name}", handler)))
+            gradient = em.gradient_nodes[spec]
+        couples.append((controller.name, gradient, handler.derived_uri(f"moment-{controller.name}")))
     for axis in axes:
-        direction_node = declared_uri(f"direction-moment-{controller.name}-ang-{axis}", controller)
+        direction_node = controller.derived_uri(f"direction-moment-{controller.name}-ang-{axis}")
         emit_direction_coordinate(em, direction_node, as_seen_by, AXIS_VECTORS[axis])
         signal_name = f"moment-{controller.name}-ang-{axis}" if len(axes) > 1 else f"moment-{controller.name}"
-        couples.append((f"{controller.name}-ang-{axis}", direction_node, owned_uri(em, signal_name, handler)))
+        couples.append((f"{controller.name}-ang-{axis}", direction_node, handler.derived_uri(signal_name)))
     wrench_nodes = []
     for stem, direction_node, signal in couples:
         add_quantity(em, signal, QuantityType.Torque)
         em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
-        wrench_node = declared_uri(f"wrench-moment-{stem}", controller)
-        emit_wrench_coordinate(em, wrench_node, as_seen_by, as_seen_by)
-        op_node = declared_uri(f"compute-wrench-moment-{stem}", controller)
+        wrench_node = controller.derived_uri(f"wrench-moment-{stem}")
+        emit_wrench_coordinate(em, wrench_node, em.scene_frames[str(as_seen_by)].origin_uri, as_seen_by)
+        op_node = controller.derived_uri(f"compute-wrench-moment-{stem}")
         em.graph.add((op_node, RDF.type, RBDYN_OP_EXT.WrenchFromDirectionAndMoment))
         em.graph.add((op_node, RBDYN_OP_EXT.moment, signal))
         em.graph.add((op_node, RBDYN_OP.direction, direction_node))
@@ -190,9 +252,9 @@ def emit_moment_command_wrench(
         wrench_nodes.append(wrench_node)
     total = wrench_nodes[0]
     for index, addend in enumerate(wrench_nodes[1:], start=1):
-        sum_node = declared_uri(f"wrench-moment-{controller.name}-sum-{index}", controller)
-        emit_wrench_coordinate(em, sum_node, as_seen_by, as_seen_by)
-        add_node = declared_uri(f"add-wrench-{controller.name}-{index}", controller)
+        sum_node = controller.derived_uri(f"wrench-moment-{controller.name}-sum-{index}")
+        emit_wrench_coordinate(em, sum_node, em.scene_frames[str(as_seen_by)].origin_uri, as_seen_by)
+        add_node = controller.derived_uri(f"add-wrench-{controller.name}-{index}")
         em.graph.add((add_node, RDF.type, RBDYN_OP.AddWrench))
         em.graph.add((add_node, RBDYN_OP.in1, total))
         em.graph.add((add_node, RBDYN_OP.in2, addend))
@@ -203,7 +265,7 @@ def emit_moment_command_wrench(
 
 def emit_cartesian_force_spec(em: Emission, controller: ControllerEntry, wrench_node: URIRef, driver_node: URIRef) -> None:
     """A commanded wrench as the driver's Cartesian force specification on the `apply at` body."""
-    spec_node = declared_uri(f"spec-{controller.name}", controller)
+    spec_node = controller.derived_uri(f"spec-{controller.name}")
     em.graph.add((spec_node, RDF.type, SLV.CartesianForceSpecification))
     em.graph.add((spec_node, PROV.wasDerivedFrom, URIRef(controller.uri)))
     em.graph.add((spec_node, SLV.force, wrench_node))
@@ -212,6 +274,193 @@ def emit_cartesian_force_spec(em: Emission, controller: ControllerEntry, wrench_
         em.graph.add((body_node, RDF.type, GEOM_ENT.SimplicialComplex))
         em.graph.add((spec_node, SLV["attached-to"], body_node))
     em.graph.add((driver_node, SLV["cartesian-force"], spec_node))
+
+
+class AxisConstraintForm(NamedTuple):
+    """How a solver takes per-axis commands: the specification and member classes, the member's
+    payload property, and each subspace's term and payload type."""
+
+    specification: URIRef
+    member_types: tuple
+    direction_member_types: tuple
+    payload: URIRef
+    subspaces: dict
+    payload_types: dict
+
+
+class DrivenAxis(NamedTuple):
+    """One direction a controller drives: a frame axis, or a direction recomputed every cycle."""
+
+    subspace: str
+    axis: str | None
+    direction: URIRef | None
+
+
+ACCELERATION_CONSTRAINT_FORM = AxisConstraintForm(
+    SLV.AccelerationConstraintSpecification,
+    (SLV.AccelerationConstraint, SLV.AxisAligned),
+    (SLV.AccelerationConstraint, SLV_EXT.DirectionAligned),
+    SLV["acceleration-energy"],
+    {"linear": SLV["linear-acceleration"], "angular": SLV["angular-acceleration"]},
+    {"linear": QuantityType.AccelerationEnergy, "angular": QuantityType.AccelerationEnergy},
+)
+
+# along a unit direction an acceleration energy is the acceleration there, which RNE resolves
+AXIS_CONSTRAINT_FORMS = {
+    "ACHD": ACCELERATION_CONSTRAINT_FORM,
+    "RNE": ACCELERATION_CONSTRAINT_FORM,
+    "IVK": AxisConstraintForm(
+        SLV_EXT.VelocityConstraintSpecification,
+        (SLV.AxisAligned,),
+        (SLV_EXT.DirectionAligned,),
+        SLV.velocity,
+        {"linear": MAP["linear-velocity"], "angular": MAP["angular-velocity"]},
+        {"linear": QuantityType.LinearVelocity, "angular": QuantityType.AngularVelocity},
+    ),
+}
+
+
+def emit_axis_constraint_spec(
+    em: Emission, controller: ControllerEntry, quantity: Any, driver_node: URIRef, form: AxisConstraintForm
+) -> None:
+    """The constraints a controller's command puts on its solver, one member per driven axis, each
+    member's payload the controller's control signal for that axis.
+
+    A member is aligned with a frame axis, or acts along a direction recomputed every cycle: the
+    path's tangent or normals for a path follower, the gradient of the operator writing the
+    constrained quantity otherwise.
+    """
+    graph = em.graph
+    command = controller.command
+    constraint = command.constraint
+    followed = constraint.view.moving or constraint.view.on
+    tangent_frame = None
+    if followed is not None:
+        tangent_frame = next(
+            frame
+            for frame in graph.subjects(GEOM_OP_EXT.path, path_geometry_node(followed.path.quantity.resolved))
+            if (frame, RDF.type, GEOM_OP_EXT.PathTangentFrame) in graph
+        )
+    constrained = graph.value(graph.value(URIRef(controller.uri), CSTR_HDL.constraint), CSTR.quantity)
+    gradient = em.gradient_nodes.get(constraint) or next(
+        (
+            graph.value(op, GEOM_OP_EXT.gradient)
+            for op, _predicate in graph.subject_predicates(constrained)
+            if (op, GEOM_OP_EXT.gradient, None) in graph
+        ),
+        None,
+    )
+    if constraint.view.moving is not None:
+        axes = (DrivenAxis("linear", None, graph.value(tangent_frame, GEOM_OP_EXT.tangent)),)
+    elif constraint.view.on is not None and constraint.view.subspace == SubSpace.Position:
+        axes = tuple(
+            DrivenAxis("linear", None, graph.value(tangent_frame, GEOM_OP_EXT[term]))
+            for term in ("normal-a", "normal-b")
+        )
+    elif gradient is not None:
+        axes = (DrivenAxis(COMMANDED_SUBSPACE_BY_KIND[constraint_kind(constraint)], None, gradient),)
+    elif command.controlled_axes:
+        axes = tuple(DrivenAxis(subspace, axis, None) for subspace, axis in command.controlled_axes)
+    else:
+        return
+    spec_node = controller.derived_uri(f"constraints-{controller.name}")
+    em.graph.add((spec_node, RDF.type, form.specification))
+    em.graph.add((spec_node, PROV.wasDerivedFrom, URIRef(controller.uri)))
+    attached = quantity if constraint.view.moving is None else constraint.view.moving.moved
+    attached_to = geo_prop(attached.props, "of") if isinstance(attached, WorldQuantity) else None
+    expression_plan = em.expression_plans.get(em.constraint_quantities.get(command.constraint))
+    if attached_to is None and expression_plan is not None:
+        attached_to = expression_plan.frame
+    if attached_to is not None:
+        em.graph.add((spec_node, SLV["attached-to"], URIRef(attached_to)))
+    em.graph.add((driver_node, SLV["acceleration-constraint"], spec_node))
+    for subspace, axis, direction in axes:
+        stem = f"{subspace}-{axis or split_uri(direction)[1]}-{controller.name}"
+        member = controller.derived_uri(f"constraint-{stem}")
+        em.graph.add((member, SLV.subspace, form.subspaces[subspace]))
+        if axis is not None:
+            for member_type in form.member_types:
+                em.graph.add((member, RDF.type, member_type))
+            em.graph.add((member, SLV.axis, SLV[str(axis)]))
+        else:
+            for member_type in form.direction_member_types:
+                em.graph.add((member, RDF.type, member_type))
+            em.graph.add((member, GEOM_EXT.direction, direction))
+        signal = controller.derived_uri(f"signal-{stem}")
+        add_quantity(em, signal, form.payload_types[subspace])
+        em.graph.add((member, form.payload, signal))
+        em.graph.add((spec_node, SLV.constraints, member))
+        em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
+
+
+def emit_pose_constraint_spec(
+    em: Emission,
+    handler: ConstraintHandler,
+    motion: GuardedMotion,
+    solver: Any,
+    driver_node: URIRef,
+    world_quantities: dict,
+) -> None:
+    """What an IPK solver solves for: the reference pose a world pose's `.position` and
+    `.orientation` are both held equal to, the pair its joint impedance drives one of or, without
+    one, the pair no controller drives.
+
+    Raises:
+        TextXSemanticError: not exactly one such pair.
+    """
+    graph = em.graph
+    parts: dict[tuple, dict] = {}
+    for constraint in graph.objects(URIRef(motion.uri), MOT["while"]):
+        view = graph.value(constraint, CSTR.quantity)
+        reference = graph.value(constraint, CSTR["reference-value"])
+        subspace = graph.value(view, MAP.subspace)
+        measured = graph.value(view, MAP.superobject)
+        if (
+            (constraint, RDF.type, CSTR.EqualityConstraint) in graph
+            and subspace in (MAP_EXT.position, MAP_EXT.orientation)
+            and graph.value(view, MAP.axis) is None
+            and measured is not None
+            and (measured, RDF.type, GEOM_COORD.PoseCoordinate) in graph
+            and graph.value(reference, MAP.subspace) == subspace
+            and (target := graph.value(reference, MAP.superobject)) is not None
+        ):
+            parts.setdefault((measured, target), {})[subspace] = constraint
+    pairs = {key: set(pair.values()) for key, pair in parts.items() if len(pair) == 2}
+    controllers = [item.resolved for item in handler.controllers]
+    impedances = [
+        controller
+        for controller in controllers
+        if controller.runs_on is solver and controller.command.is_joint_impedance_command
+    ]
+    driven = {graph.value(URIRef(controller.uri), CSTR_HDL.constraint) for controller in impedances or controllers}
+    candidates = [key for key, pair in pairs.items() if bool(pair & driven) == bool(impedances)]
+    if len(candidates) != 1:
+        raise TextXSemanticError(
+            f"IPK solver '{solver.name}' finds {len(candidates)} pose targets in handler "
+            f"'{handler.name}' -- it solves for exactly one",
+            **get_location(handler),
+        )
+    measured, target = candidates[0]
+    tip = next(
+        (
+            geo_prop(quantity.props, "of")
+            for quantity in world_quantities.values()
+            if URIRef(quantity.uri) == measured and quantity.props is not None
+        ),
+        None,
+    )
+    if tip is None:
+        raise TextXSemanticError(
+            f"IPK solver '{solver.name}' solves for a pose in handler '{handler.name}' that is no "
+            "world pose stating 'of' -- inverse kinematics solves for a frame of the chain",
+            **get_location(handler),
+        )
+    spec_node = handler.derived_uri(f"pose-constraint-{solver.name}-{handler.name}")
+    em.graph.add((spec_node, RDF.type, SLV_EXT.PoseConstraintSpecification))
+    em.graph.add((spec_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
+    em.graph.add((spec_node, SLV["attached-to"], URIRef(tip)))
+    em.graph.add((spec_node, SLV.constraints, target))
+    em.graph.add((driver_node, SLV["acceleration-constraint"], spec_node))
 
 
 def emit_solver_interfaces(
@@ -234,9 +483,10 @@ def emit_solver_interfaces(
         axis = str(spec.view.axis) if spec.view.axis is not None else None
         command = controller.command
         if solver.algorithm == "CommandForwarding" and controller.type == ControllerType.FeedForward:
-            signal = declared_uri(f"cmd-{controller.name}", controller)
-            add_quantity(em, signal, scalar_type(quantity, subspace, axis) if quantity else QuantityType.FreeVector)
+            signal = controller.derived_uri(f"cmd-{controller.name}")
+            add_quantity(em, signal, scalar_type(quantity, subspace, axis) if quantity else QuantityType.Vector)
             em.graph.add((solver_node, SLV.output, signal))
+            em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
             continue
         if command.is_force_command:
             wrench_node = emit_force_command_wrench(em, controller, spec, quantity, motion)
@@ -251,32 +501,89 @@ def emit_solver_interfaces(
             and quantity is not None
             and quantity.type in JOINT_SCALAR_TYPES
         ):
-            emit_joint_force_spec(em, handler, controller, quantity, solver_node, driver_node)
+            joint = geo_prop(quantity.props, "joint")
+            if joint is None:
+                raise TextXSemanticError(
+                    f"'{quantity.name}' states no 'joint' -- controller '{controller.name}' commands a torque at it",
+                    **get_location(quantity),
+                )
+            em.graph.add((solver_node, SLV.output, URIRef(quantity.uri)))
+            emit_joint_force_spec(
+                em,
+                controller,
+                handler.derived_uri(f"tau-{controller.name}"),
+                URIRef(joint),
+                controller.derived_uri(f"jf-spec-{controller.name}"),
+                driver_node,
+            )
+        if solver.algorithm in AXIS_CONSTRAINT_FORMS and not (
+            command.is_force_command
+            or command.is_moment_command
+            or command.is_posture_torque_command
+            or command.is_joint_impedance_command
+        ):
+            emit_axis_constraint_spec(em, controller, quantity, driver_node, AXIS_CONSTRAINT_FORMS[solver.algorithm])
+        if command.is_joint_impedance_command:
+            stiffness, damping = controller.params.stiffness, controller.params.damping
+            joints = {entry.joint.uri: entry.joint for entry in stiffness} if isinstance(stiffness, dict) else {}
+            if not joints or (
+                damping is not None
+                and (not isinstance(damping, dict) or {entry.joint.uri for entry in damping} != set(joints))
+            ):
+                raise TextXSemanticError(
+                    f"joint impedance '{controller.name}' does not name its joints -- an impedance "
+                    "through 'ipk' commands each joint it names, so its stiffness, and its damping "
+                    "when stated, name the same joints",
+                    **get_location(controller),
+                )
+            for joint in joints.values():
+                emit_joint_force_spec(
+                    em,
+                    controller,
+                    controller.derived_uri(f"tau-{joint.name}"),
+                    URIRef(str(joint.uri)),
+                    controller.derived_uri(f"jf-spec-{joint.name}"),
+                    driver_node,
+                )
+    if solver.algorithm == "RNE":
+        members = [
+            member
+            for specification in em.graph.objects(driver_node, SLV["acceleration-constraint"])
+            for member in em.graph.objects(specification, SLV.constraints)
+        ]
+        driven = {(em.graph.value(member, SLV.subspace), em.graph.value(member, SLV.axis)) for member in members}
+        full = {
+            (SLV[f"{subspace}-acceleration"], SLV[axis]) for subspace in ("linear", "angular") for axis in "xyz"
+        }
+        if members and (len(members) != len(full) or driven != full):
+            raise TextXSemanticError(
+                f"RNE solver '{solver.name}' in handler '{handler.name}' is driven along "
+                f"{len(members)} directions -- inverse dynamics takes the whole acceleration, so "
+                "its controllers constrain all six frame axes, each once",
+                **get_location(handler),
+            )
+    if solver.algorithm == "IPK":
+        emit_pose_constraint_spec(em, handler, motion, solver, driver_node, world_quantities)
 
 
 def emit_joint_force_spec(
-    em: Emission, handler: ConstraintHandler, controller: ControllerEntry, quantity: Any, solver_node: URIRef, driver_node: URIRef
+    em: Emission,
+    controller: ControllerEntry,
+    torque_node: URIRef,
+    joint_node: URIRef,
+    spec_node: URIRef,
+    driver_node: URIRef,
 ) -> None:
-    """A posture controller's torque as the driver's joint force specification on QUANTITY's joint."""
-    torque_node = owned_uri(em, f"tau-{controller.name}", handler)
+    """A controller's torque at one joint as the driver's joint force specification there."""
     em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], torque_node))
     for rdf_type in (QUDT_SCHEMA.Quantity, KC_STAT.JointReference, KC_STAT.JointForce, KC_STAT.JointForceCoordinate):
         em.graph.add((torque_node, RDF.type, rdf_type))
     em.graph.add((torque_node, QUDT_SCHEMA.hasQuantityKind, QUDT_QKIND.Torque))
     em.graph.add((torque_node, QUDT_SCHEMA.unit, QUDT_UNIT["N-M"]))
-    joint = geo_prop(quantity.props, "joint")
-    if joint is None:
-        raise TextXSemanticError(
-            f"'{quantity.name}' states no 'joint' -- controller '{controller.name}' commands a torque at it",
-            **get_location(quantity),
-        )
-    joint_node = owned_uri(em, joint, quantity)
     em.graph.add((torque_node, KC_STAT["of-joint"], joint_node))
-    spec_node = declared_uri(f"jf-spec-{controller.name}", controller)
     em.graph.add((spec_node, RDF.type, SLV.JointForceSpecification))
     em.graph.add((spec_node, PROV.wasDerivedFrom, URIRef(controller.uri)))
     em.graph.add((spec_node, SLV.force, torque_node))
-    em.graph.add((solver_node, SLV.output, URIRef(quantity.uri)))
     em.graph.add((spec_node, SLV["attached-to"], joint_node))
     em.graph.add((driver_node, SLV["joint-force"], spec_node))
 
@@ -297,7 +604,7 @@ def emit_mobile_platform_solver(
         em.graph.add((solver_node, predicate, URIRef(solver.quantity.quantity.uri)))
     if solver.algorithm != "ForceDistribution":
         return
-    driver_node = owned_uri(em, f"driver-{solver.name}-{handler.name}", handler)
+    driver_node = handler.derived_uri(f"driver-{solver.name}-{handler.name}")
     em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
     em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
     em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
@@ -317,34 +624,78 @@ def emit_mobile_platform_solver(
                 quantity = context_quantity.resolved
             wrench_node = emit_force_command_wrench(em, controller, spec, quantity, motion)
         else:
+            # closes on a platform component: its scalar is summed into the platform wrench
+            signal = controller.derived_uri(f"signal-{controller.name}")
+            add_quantity(em, signal, command.command_type)
+            em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
             continue
         emit_cartesian_force_spec(em, controller, wrench_node, driver_node)
 
 
+def emit_velocity_ik(em: Emission, solver: Any, solver_node: URIRef) -> None:
+    """An inverse velocity solver's KDL method as its algorithm, and the settings it states.
+
+    Raises:
+        TextXSemanticError: a setting the method does not take, one stated twice, a method's
+            required setting missing, or task weights that are not six.
+    """
+    velocity_ik = solver.velocity_ik
+    method = velocity_ik.method
+    em.graph.add((solver_node, SLV.solver, VELOCITY_IK_METHODS[method]))
+    keys = [setting.key for setting in velocity_ik.settings]
+    allowed, required = VELOCITY_IK_SETTINGS[method]
+    if len(set(keys)) != len(keys) or not set(keys) <= allowed or not required <= set(keys):
+        raise TextXSemanticError(
+            f"solver '{solver.name}' states {', '.join(keys) or 'no settings'} for 'ivk {method}', "
+            f"which takes {', '.join(sorted(allowed)) or 'none'}"
+            f"{', requires ' + ', '.join(sorted(required)) if required else ''}, each once",
+            **get_location(velocity_ik),
+        )
+    for setting in velocity_ik.settings:
+        predicate = SLV_EXT[setting.key]
+        node = URIRef(f"{solver_node}-{setting.key}")
+        if setting.key == "maximum-iterations":
+            em.graph.add((solver_node, predicate, Literal(int(const_value(setting.value)), datatype=XSD.integer)))
+        elif setting.key == "task-weights":
+            if len(setting.weights) != 6:
+                raise TextXSemanticError(
+                    f"solver '{solver.name}' states {len(setting.weights)} task weights -- one per "
+                    "task axis, linear x, y, z then angular x, y, z",
+                    **get_location(setting),
+                )
+            Collection(em.graph, node, [Literal(const_value(weight), datatype=XSD.double) for weight in setting.weights])
+            em.graph.add((solver_node, predicate, node))
+        elif setting.joints:
+            for entry in setting.joints:
+                joint_node = URIRef(f"{node}-{entry.joint.name}")
+                em.graph.add((joint_node, QUDT_SCHEMA.value, Literal(const_value(entry.value), datatype=XSD.double)))
+                em.graph.add((joint_node, KC_STAT["of-joint"], URIRef(str(entry.joint.uri))))
+                em.graph.add((solver_node, predicate, joint_node))
+        else:
+            add_quantity(em, node, QuantityType.Dimensionless)
+            em.graph.add((node, QUDT_SCHEMA.value, Literal(const_value(setting.value), datatype=XSD.double)))
+            em.graph.add((solver_node, predicate, node))
+
+
 def emit_serial_chain_solver(em: Emission, handler: ConstraintHandler, solver: Any, solver_node: URIRef) -> None:
-    """A serial-chain dynamics or kinematics solver: its algorithm, gravity and torque output limits."""
+    """A serial-chain dynamics or kinematics solver: its algorithm and torque output limits."""
     em.graph.add((solver_node, RDF.type, SLV.SolverWithInputAndOutput))
-    em.graph.add((solver_node, SLV.solver, SERIAL_CHAIN_ALGORITHM_RDF[solver.algorithm]))
-    gravity = solver.gravity_value
-    if gravity is not None and gravity.ref is not None:
-        em.graph.add((solver_node, SLV.gravity, URIRef(gravity.ref.quantity.uri)))
-    elif gravity is not None:
-        gravity_node = owned_uri(em, f"gravity-value-{solver.name}", handler)
-        add_quantity(em, gravity_node, QuantityType.FreeVector)
-        em.graph.add((gravity_node, RDF.type, GEOM_COORD.VectorXYZ))
-        for label, element in zip(("x", "y", "z"), gravity.coords.values):
-            if element.ref is not None:
-                component = emit_context_ref_node(em, element.ref, handler, f"gravity-{label}")
-            else:
-                component = Literal(float(element.value), datatype=XSD.double)
-            em.graph.add((gravity_node, GEOM_COORD[label], component))
-        em.graph.set((gravity_node, QUDT_SCHEMA.unit, DSL_UNITS[gravity.unit].iri))
-        em.graph.add((solver_node, SLV.gravity, gravity_node))
+    if getattr(solver, "velocity_ik", None) is not None:
+        emit_velocity_ik(em, solver, solver_node)
+    else:
+        em.graph.add((solver_node, SLV.solver, SERIAL_CHAIN_ALGORITHM_RDF[solver.algorithm]))
     for entry in solver.limits.entries if solver.limits is not None else []:
-        signal = owned_uri(em, f"torque-output-{solver.name}", handler)
+        saturation = entry.saturation
+        if saturation.axis_bounds or saturation.subspace_bounds or saturation.joint_bounds:
+            raise TextXSemanticError(
+                f"solver '{solver.name}' bounds its {entry.target} per axis or joint -- a solver's "
+                f"{entry.target} limit is one bound, a 'max' or a 'lower' and 'upper'",
+                **get_location(solver),
+            )
+        signal = handler.derived_uri(f"torque-output-{solver.name}")
         add_quantity(em, signal, QuantityType.Torque)
         emit_saturation(
-            em, solver_node, owned_uri(em, f"sat-{entry.target}-{solver.name}", handler), entry.saturation, signal, solver
+            em, solver_node, handler.derived_uri(f"sat-{entry.target}-{solver.name}"), entry.saturation, signal, solver
         )
 
 
@@ -352,14 +703,14 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
     """A handler's solvers by mechanism: serial-chain dynamics or kinematics, mobile platform, or forwarding."""
     solvers = [item.resolved for item in handler.solvers]
     for solver in solvers:
-        solver_node = owned_uri(em, f"{solver.name}-{handler.name}", handler)
+        solver_node = em.solver_nodes[(handler, solver)]
         em.graph.add((URIRef(handler.uri), CSTR_HDL_EXT["runs-solver"], solver_node))
         em.graph.add((solver_node, AGN["of-agent"], URIRef(solver.agent.uri)))
         if isinstance(solver, MobilePlatformSolver):
             emit_mobile_platform_solver(em, handler, motion, solver, solver_node, world_quantities)
             continue
         driver_stem = f"{solver.name}-{handler.name}" if len(solvers) > 1 else handler.name
-        driver_node = owned_uri(em, f"driver-{driver_stem}", handler)
+        driver_node = handler.derived_uri(f"driver-{driver_stem}")
         em.graph.add((driver_node, RDF.type, SLV.MotionDrivers))
         em.graph.add((driver_node, PROV.wasDerivedFrom, URIRef(handler.uri)))
         if isinstance(solver, CommandForwardingSolver):
@@ -368,3 +719,117 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
             emit_serial_chain_solver(em, handler, solver, solver_node)
         em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
         emit_solver_interfaces(em, handler, motion, solver, solver_node, driver_node, world_quantities)
+    for item in handler.controllers:
+        controller = item.resolved
+        saturation = controller.params.output_saturation
+        if saturation is None:
+            continue
+        controller_node = URIRef(controller.uri)
+        signals = list(em.graph.objects(controller_node, CSTR_HDL["control-signal"]))
+        if not signals:
+            raise TextXSemanticError(
+                f"controller '{controller.name}' states an output saturation but commands no signal "
+                "to saturate",
+                **get_location(controller),
+            )
+        driven = {}
+        for signal in signals:
+            member = next(
+                (
+                    member
+                    for payload in (SLV["acceleration-energy"], SLV.velocity)
+                    for member in em.graph.subjects(payload, signal)
+                ),
+                None,
+            )
+            if member is None:
+                continue
+            axis = em.graph.value(member, SLV.axis)
+            path_axis = next(
+                (
+                    predicate
+                    for predicate in em.graph.predicates(None, em.graph.value(member, GEOM_EXT.direction))
+                    if predicate in (GEOM_OP_EXT.tangent, GEOM_OP_EXT["normal-a"], GEOM_OP_EXT["normal-b"])
+                ),
+                None,
+            )
+            driven[signal] = (
+                em.graph.value(member, SLV.subspace),
+                split_uri(axis or path_axis)[1] if axis or path_axis else None,
+            )
+        if saturation.joint_bounds:
+            bounds = {URIRef(str(bound.joint.uri)): bound for bound in saturation.joint_bounds}
+            by_joint = {em.graph.value(signal, KC_STAT["of-joint"]): signal for signal in signals}
+            if None in by_joint or len(bounds) != len(saturation.joint_bounds) or set(by_joint) != set(bounds):
+                raise TextXSemanticError(
+                    f"controller '{controller.name}' bounds joints "
+                    f"{', '.join(bound.joint.name for bound in saturation.joint_bounds)} but commands "
+                    f"{len(signals)} signals of other joints or none -- a bound per joint names each "
+                    "joint an impedance through 'ipk' commands, once",
+                    **get_location(controller),
+                )
+            for joint, signal in by_joint.items():
+                node = URIRef(f"{signal}-output-saturation")
+                em.graph.add((node, RDF.type, ALGO_EXT.Saturation))
+                em.graph.add((node, ALGO_EXT["in"], signal))
+                em.graph.add((node, ALGO_EXT.out, signal))
+                em.graph.add(
+                    (
+                        node,
+                        ALGO_EXT["maximum-absolute-value"],
+                        emit_context_ref_node(em, bounds[joint].maximum, controller, f"max-{bounds[joint].joint.name}"),
+                    )
+                )
+                em.graph.add((controller_node, ALGO_EXT.limits, node))
+            continue
+        if saturation.axis_bounds or saturation.subspace_bounds:
+            bounds = {(None, bound.axis): bound.maximum for bound in saturation.axis_bounds} | {
+                (group.subspace, bound.axis): bound.maximum
+                for group in saturation.subspace_bounds
+                for bound in group.bounds
+            }
+            keys = {
+                signal: (split_uri(subspace)[1].split("-")[0] if saturation.subspace_bounds else None, axis)
+                for signal, (subspace, axis) in driven.items()
+            }
+            if len(driven) != len(signals) or None in {axis for _subspace, axis in keys.values()} or set(
+                keys.values()
+            ) != set(bounds):
+                stated = ", ".join(":".join(part for part in key if part) for key in bounds)
+                axes = ", ".join(":".join(part for part in key if part) for key in keys.values())
+                raise TextXSemanticError(
+                    f"controller '{controller.name}' bounds {stated} but drives {axes or 'no axis'} -- "
+                    "a bound per axis names each frame or path axis the controller drives, once",
+                    **get_location(controller),
+                )
+            for signal, key in keys.items():
+                node = URIRef(f"{signal}-output-saturation")
+                em.graph.add((node, RDF.type, ALGO_EXT.Saturation))
+                em.graph.add((node, ALGO_EXT["in"], signal))
+                em.graph.add((node, ALGO_EXT.out, signal))
+                em.graph.add(
+                    (
+                        node,
+                        ALGO_EXT["maximum-absolute-value"],
+                        emit_context_ref_node(em, bounds[key], controller, f"max-{'-'.join(filter(None, key))}"),
+                    )
+                )
+                em.graph.add((controller_node, ALGO_EXT.limits, node))
+            continue
+        # the axes of one subspace a controller drives are one vector: bounded together, by norm
+        by_subspace: dict = {}
+        for signal in signals:
+            subspace = driven[signal][0] if signal in driven else None
+            by_subspace.setdefault(subspace if subspace is not None else signal, []).append(signal)
+        for group in by_subspace.values():
+            if len(group) > 1 and saturation.maximum is None:
+                raise TextXSemanticError(
+                    f"controller '{controller.name}' drives {len(group)} axes of one subspace, "
+                    "whose output is bounded by its norm -- state 'max', not 'lower' and 'upper'",
+                    **get_location(controller),
+                )
+            node = URIRef(f"{group[0]}-output-saturation")
+            emit_saturation(em, controller_node, node, saturation, group[0], controller)
+            for signal in group[1:]:
+                em.graph.add((node, ALGO_EXT["in"], signal))
+                em.graph.add((node, ALGO_EXT.out, signal))

@@ -32,7 +32,7 @@ CTRL = (
     "pid ctrl-hold-position { constraint: <home.hold-position>, "
     "Kp: 200, Ki: 100, Kd: 40, decay: 0 }"
 )
-SOLVERS_END = "            gravity: (0.0, 0.0, 9.81) m/s^2\n        }\n    }\n"
+SOLVERS_END = "            algorithm: achd\n        }\n    }\n"
 
 POSE_TABLE_TOP = """,
         pose pose-table-top {

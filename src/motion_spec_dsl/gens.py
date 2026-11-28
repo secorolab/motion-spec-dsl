@@ -13,8 +13,14 @@ from pathlib import Path
 
 from rdf_utils import DatasetFormat
 from rdf_utils.constraints import check_shacl_constraints
-from rdf_utils.models.prov import add_agent, create_pkg_bundle, get_py_pkg_info, load_pkg_prov
-from rdf_utils.models.textx import record_model_to_graph
+from rdf_utils.models.prov import (
+    add_agent,
+    add_directory_location,
+    create_pkg_bundle,
+    get_py_pkg_info,
+    load_pkg_prov,
+)
+from rdf_utils.models.textx import iter_model_paths, package_import, record_model_to_graph
 from rdf_utils.namespace import URL_MM_PROV_EXT_SHACL, URL_MM_PROV_SHACL
 from rdf_utils.resolver import install_resolver
 from rdflib import PROV, Dataset, URIRef
@@ -69,6 +75,20 @@ def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None
     )
 
 
+def model_root(model) -> Path:
+    """The directory every file of MODEL and its imports shares, leaving out files imported from a
+    package: the one root its sources are located under."""
+    return Path(
+        os.path.commonpath(
+            [
+                path.parent
+                for path, import_uri, _ in iter_model_paths(model)
+                if import_uri is None or package_import(import_uri) == import_uri
+            ]
+        )
+    )
+
+
 def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> Dataset:
     """Write the model's one RDF document to PATH and return it as a dataset.
 
@@ -79,7 +99,15 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     dataset_format = DatasetFormat(dataset_format)
     document = Dataset(default_union=True)
     bundle_id, info = create_pkg_bundle(document, "motion_spec_dsl")
-    graph_id = record_model_to_graph(model, document, bundle_id, info.purl, create_motion_spec_model_graph)
+    shared = model_root(model)
+    graph_id = record_model_to_graph(
+        model,
+        document,
+        bundle_id,
+        info.purl,
+        create_motion_spec_model_graph,
+        roots={shared: add_directory_location(document.graph(bundle_id), shared)},
+    )
     bundle = document.graph(bundle_id)
     # scene-dsl's model processor and scope provider build the scene part of the model
     scene_dsl = get_py_pkg_info("scene_dsl")

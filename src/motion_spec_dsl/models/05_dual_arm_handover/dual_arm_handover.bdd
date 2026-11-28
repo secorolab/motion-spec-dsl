@@ -1,0 +1,86 @@
+import "dual_arm_handover.scene"
+
+ns acc = "https://secorolab.github.io/models/dual-arm-handover/acceptance/"
+ns fsm = "https://secorolab.github.io/models/dual-arm-handover/fsm/"
+
+Task (ns=acc) handover-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own events, published by the monitors that raise them: arm 1 carries the cube from
+// its grasp until arm 2 holds it, the handover runs from the cube between arm 2's pads until arm 1
+// has let go, and arm 2 carries it on until the place height, then lets go.
+Event (ns=fsm) E_PICK_READY
+Event (ns=fsm) E_LIFT_READY
+Event (ns=fsm) E_GRASP2_READY
+Event (ns=fsm) E_RELEASE1_READY
+Event (ns=fsm) E_TURN2_READY
+Event (ns=fsm) E_RELEASE2_READY
+Event (ns=fsm) E_DONE_READY
+
+Scenario Template (ns=acc) handover-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <handover-task>
+
+    var giver
+    var taker
+    var target-object
+    var pick-workspace
+    var meet-workspace
+    var place-workspace
+
+    Given:
+        object-at-pick: holds(
+            <target-object> is located at <pick-workspace>,
+            before <E_PICK_READY>
+        )
+
+    When:
+        Behaviour (ns=acc) handover-behaviour {
+            duration: from <E_PICK_READY> until <E_DONE_READY>
+            <taker> picks <target-object> and places at <place-workspace>
+        }
+
+    Then:
+        (
+            object-held-by-giver: holds(
+                <target-object> is held by <giver>,
+                from <E_LIFT_READY> until <E_RELEASE1_READY>
+            )
+            and
+            object-handed-over: holds(
+                pred(
+                    '"{rob}" hands "{obj}" over at "{ws}"',
+                    rob=<giver>, obj=<target-object>, ws=<meet-workspace>
+                ),
+                from <E_GRASP2_READY> until <E_TURN2_READY>
+            )
+            and
+            object-held-by-taker: holds(
+                <target-object> is held by <taker>,
+                from <E_TURN2_READY> until <E_RELEASE2_READY>
+            )
+            and
+            object-at-place: holds(
+                <target-object> is located at <place-workspace>,
+                before <E_DONE_READY>
+            )
+        )
+}
+
+User Story (ns=acc) handover-story {
+    As A "Robot behaviour developer"
+    I Want "To hand the cube from one arm to the other and place it on the second arm's side"
+    So That "I can verify the motion specification's observable outcome"
+
+    Scenarios:
+        Scenario nominal-handover {
+            template: <handover-template>
+            scene: <dual_arm_handover_scene>
+
+            variation:
+            | <handover-template.target-object> | <handover-template.pick-workspace> | <handover-template.meet-workspace> | <handover-template.place-workspace> | <handover-template.giver> | <handover-template.taker> |
+            |---|
+            | <objects.cube> | <workspaces.pick_ws> | <workspaces.meet_ws> | <workspaces.place_ws> | <agents.arm1> | <agents.arm2> |
+        }
+}

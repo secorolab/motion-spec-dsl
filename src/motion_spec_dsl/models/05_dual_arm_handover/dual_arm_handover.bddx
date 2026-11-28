@@ -1,0 +1,116 @@
+import "dual_arm_handover.bdd"
+import "dual_arm_handover.scenex"
+
+ns acc_exec = "https://secorolab.github.io/models/dual-arm-handover/acceptance/execution/"
+
+bhv impl (ns=acc_exec) handover-server {
+    bhv action: "/bdd/handover_bhv_server"
+}
+
+// One topic per arm: each arm's entities, and the cube, posed in that arm's base frame.
+obs provider (ns=acc_exec) ground-truth-arm1 {
+    ros topic: "/sim/ground_truth/arm1/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+obs provider (ns=acc_exec) ground-truth-arm2 {
+    ros topic: "/sim/ground_truth/arm2/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+
+observation (ns=acc_exec) object-pose {
+    provider: <ground-truth-arm1> observes var <handover-template.target-object>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) pick-workspace-pose {
+    provider: <ground-truth-arm1> observes var <handover-template.pick-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) meet-workspace-pose {
+    provider: <ground-truth-arm1> observes var <handover-template.meet-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) giver-end-effector-pose {
+    provider: <ground-truth-arm1> observes var <handover-template.giver>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) taker-object-pose {
+    provider: <ground-truth-arm2> observes var <handover-template.target-object>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) place-workspace-pose {
+    provider: <ground-truth-arm2> observes var <handover-template.place-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) taker-end-effector-pose {
+    provider: <ground-truth-arm2> observes var <handover-template.taker>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+
+obs policy (ns=acc_exec) object-at-pick-policy
+    for <handover-template.object-at-pick>
+    horizon: 2.0 seconds
+{
+    observations: { <object-pose>, <pick-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.05 m
+        max time offset: 0.1 s
+    }
+}
+// The distance at which the motion specification takes the cube to sit between a gripper's pads.
+obs policy (ns=acc_exec) object-held-by-giver-policy
+    for <handover-template.object-held-by-giver>
+{
+    observations: { <object-pose>, <giver-end-effector-pose> }
+    evaluator: linear distance {
+        less-than: 0.025 m
+        max time offset: 0.1 s
+    }
+}
+obs policy (ns=acc_exec) object-handed-over-policy
+    for <handover-template.object-handed-over>
+{
+    observations: { <object-pose>, <meet-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.04 m
+        max time offset: 0.1 s
+    }
+}
+obs policy (ns=acc_exec) object-held-by-taker-policy
+    for <handover-template.object-held-by-taker>
+{
+    observations: { <taker-object-pose>, <taker-end-effector-pose> }
+    evaluator: linear distance {
+        less-than: 0.025 m
+        max time offset: 0.1 s
+    }
+}
+obs policy (ns=acc_exec) object-at-place-policy
+    for <handover-template.object-at-place>
+    horizon: 0.3 seconds
+{
+    observations: { <taker-object-pose>, <place-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.05 m
+        max time offset: 0.1 s
+    }
+}
+
+Scenario Exec (ns=acc_exec) mujoco-handover {
+    variant: <handover-story.nominal-handover>
+    scene inst: <dual_arm_handover_scene_mjc>
+    bhv: <handover-server>
+    policies: {
+        <object-at-pick-policy>,
+        <object-held-by-giver-policy>,
+        <object-handed-over-policy>,
+        <object-held-by-taker-policy>,
+        <object-at-place-policy>
+    }
+}

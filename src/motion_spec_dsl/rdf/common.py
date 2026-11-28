@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from motion_spec_dsl.classes.constraints import (
-    ANGLE_VIEW_FORMS,
     ConstraintSpecification,
     ViewForm,
     expr_refs,
@@ -49,6 +48,9 @@ def alignment_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -
             token = None if ref.bare.value == 0.0 else f"{ref.bare.value}{ref.bare.unit}"
         elif isinstance(ref.quantity, ContextQuantity):
             token = ref.quantity.resolved.name
+        elif ref.expr is not None:
+            # an expression target is the constraint's own, shared with no other
+            token = constraint.name
         else:
             token = None
         if token is not None:
@@ -74,13 +76,3 @@ def constraint_scalar_id(quantity: WorldQuantity, constraint: ConstraintSpecific
     return scalar_id(quantity, subspace, str(view.axis) if view.axis is not None else None)
 
 
-def gradient_scalar_id(quantity: WorldQuantity, constraint: ConstraintSpecification) -> str | None:
-    """The id of the gradient direction a view publishes; None for an axis, distance or point target."""
-    form = constraint.view_form
-    if form == ViewForm.Alignment and constraint.alignment_is_pointwise:
-        return None
-    if form in ANGLE_VIEW_FORMS:
-        return f"{alignment_id(quantity, constraint)}-gradient"
-    if form in (ViewForm.DistanceFrom, ViewForm.ProjectionOn):
-        return f"{scalar_id(quantity, constraint.view_subspace, None)}-gradient"
-    return None

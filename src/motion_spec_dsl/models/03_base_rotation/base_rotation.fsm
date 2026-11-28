@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/base-rotation/fsm/"
 
 evt loop (ns=fsm) base_rotation_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_HOME_ENTERED,
     evt E_HOME_SETTLED,
     evt E_JOINT_SPACE_DONE,
@@ -14,13 +15,14 @@ evt loop (ns=fsm) base_rotation_events {
 fsm (ns=fsm) base_rotation_fsm {
     description: "Turn the arm 120 degrees about its base axis three ways: in joint space, back along the Cartesian arc, and at a constant angular velocity."
 
-    states { S_START, S_HOME, S_JOINT_SPACE, S_CARTESIAN_ARC, S_ANGULAR_VELOCITY, S_DONE }
+    states { S_START, S_WAIT, S_HOME, S_JOINT_SPACE, S_CARTESIAN_ARC, S_ANGULAR_VELOCITY, S_DONE }
     evt loop: <base_rotation_events>
     start: <S_START>
     end: <S_DONE>
 
     transitions {
-        T_START_HOME        { from: <S_START>,            to: <S_HOME> },
+        T_START_WAIT        { from: <S_START>,            to: <S_WAIT> },
+        T_WAIT_HOME         { from: <S_WAIT>,             to: <S_HOME> },
         T_HOME_JOINT_SPACE  { from: <S_HOME>,             to: <S_JOINT_SPACE> },
         T_JOINT_SPACE_ARC   { from: <S_JOINT_SPACE>,      to: <S_CARTESIAN_ARC> },
         T_ARC_ANGULAR       { from: <S_CARTESIAN_ARC>,    to: <S_ANGULAR_VELOCITY> },
@@ -30,9 +32,10 @@ fsm (ns=fsm) base_rotation_fsm {
     reactions {
         R_START {
             when: <base_rotation_events.E_STEP>,
-            do:   <T_START_HOME>,
+            do:   <T_START_WAIT>,
             fires { <base_rotation_events.E_HOME_ENTERED> }
         },
+        R_GOAL { when: <base_rotation_events.E_GOAL>, do: <T_WAIT_HOME> },
         R_HOME_SETTLED { when: <base_rotation_events.E_HOME_SETTLED>, do: <T_HOME_JOINT_SPACE> },
         R_JOINT_SPACE_DONE {
             when: <base_rotation_events.E_JOINT_SPACE_DONE>,

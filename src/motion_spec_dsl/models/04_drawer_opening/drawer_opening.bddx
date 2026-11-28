@@ -1,0 +1,76 @@
+import "drawer_opening.bdd"
+import "drawer_opening.scenex"
+
+ns acc_exec = "https://secorolab.github.io/models/drawer-opening/acceptance/execution/"
+
+bhv impl (ns=acc_exec) drawer-opening-server {
+    bhv action: "/bdd/drawer_opening_bhv_server"
+}
+
+obs provider (ns=acc_exec) ground-truth {
+    ros topic: "/sim/ground_truth/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+
+observation (ns=acc_exec) cabinet-pose {
+    provider: <ground-truth> observes var <drawer-opening-template.cabinet>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) cabinet-workspace-pose {
+    provider: <ground-truth> observes var <drawer-opening-template.cabinet-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) open-workspace-pose {
+    provider: <ground-truth> observes var <drawer-opening-template.open-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) end-effector-pose {
+    provider: <ground-truth> observes var <drawer-opening-template.robot>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+
+obs policy (ns=acc_exec) cabinet-at-spot-policy
+    for <drawer-opening-template.cabinet-at-spot>
+    horizon: 2.0 seconds
+{
+    observations: { <cabinet-pose>, <cabinet-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.01 m
+        max time offset: 0.1 s
+    }
+}
+// The band within which the motion specification holds the press on the cabinet.
+obs policy (ns=acc_exec) cabinet-held-down-policy
+    for <drawer-opening-template.cabinet-held-down>
+{
+    observations: { <cabinet-pose>, <cabinet-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.01 m
+        max time offset: 0.1 s
+    }
+}
+obs policy (ns=acc_exec) drawer-opened-policy
+    for <drawer-opening-template.drawer-opened>
+    horizon: 0.2 seconds
+{
+    observations: { <end-effector-pose>, <open-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.02 m
+        max time offset: 0.1 s
+    }
+}
+
+Scenario Exec (ns=acc_exec) mujoco-drawer-opening {
+    variant: <drawer-opening-story.nominal-drawer-opening>
+    scene inst: <drawer_opening_scene_mjc>
+    bhv: <drawer-opening-server>
+    policies: {
+        <cabinet-at-spot-policy>,
+        <cabinet-held-down-policy>,
+        <drawer-opened-policy>
+    }
+}

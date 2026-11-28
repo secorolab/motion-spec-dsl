@@ -1,0 +1,29 @@
+ns br_env = "https://secorolab.github.io/models/environments/base-rotation/"
+ns br_agn = "https://secorolab.github.io/models/agents/base-rotation/"
+ns br_scene = "https://secorolab.github.io/models/scenes/base-rotation/"
+
+obj set (ns=br_env) ws_objects {
+    object table
+}
+
+ws set (ns=br_env) workspaces {
+    workspace table_ws,
+    workspace home_ws,
+    workspace look_ws
+}
+
+agn set (ns=br_agn) agents {
+    agent arm1,
+    agent gripper1
+}
+
+comp (ns=br_env) comp_table of ws <workspaces.table_ws> {
+    obj <ws_objects.table>
+    ws <workspaces.home_ws>
+    ws <workspaces.look_ws>
+}
+
+scene (ns=br_scene) base_rotation_scene {
+    ws comp <comp_table>
+    agn set <agents>
+}

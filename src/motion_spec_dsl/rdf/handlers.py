@@ -14,7 +14,8 @@ from textx import get_location
 from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
-    ANGULAR_SUBSPACES,
+    COMMANDED_SUBSPACE_BY_KIND,
+    CommandForwardingSolver,
     ConstraintHandler,
     ControllerType,
     SerialChainSolver,
@@ -22,6 +23,7 @@ from motion_spec_dsl.classes.constraint_handler import (
     WhenMonitorRef,
 )
 from motion_spec_dsl.classes.constraints import (
+    BilateralConstraint,
     ConstraintGroup,
     ConstraintSpecification,
     EqualityConstraint,
@@ -45,7 +47,7 @@ from motion_spec_dsl.classes.motion_spec import (
     ContextDeclReference,
     GuardedMotion,
 )
-from motion_spec_dsl.classes.units import DSL_UNITS
+from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.classes.views import constraint_kind, leaf_gradient
 from motion_spec_dsl.rdf.common import alignment_id, constraint_scalar_id
 from motion_spec_dsl.rdf.constraints import (
@@ -56,9 +58,7 @@ from motion_spec_dsl.rdf.constraints import (
 from motion_spec_dsl.rdf.emission import (
     Emission,
     add_quantity,
-    declared_uri,
     emit_scalar_quantity,
-    owned_uri,
 )
 from motion_spec_dsl.rdf.expressions import emit_context_ref_node
 from motion_spec_dsl.rdf.geometry import (
@@ -72,6 +72,7 @@ from motion_spec_dsl.rdf.quantities import emit_context_members
 from motion_spec_dsl.vocab import (
     ALGO_EXT,
     APP,
+    CSTR,
     CSTR_EXT,
     CSTR_HDL,
     CSTR_HDL_EXT,
@@ -91,7 +92,6 @@ from motion_spec_dsl.vocab import (
 )
 
 POSE_COMMAND_SUBSPACES = {"pose", "position", "orientation", "distance", "rotation"}
-LINEAR_SUBSPACES = {"position", "distance", "linear", "linear-velocity"}
 CONTROLLER_TYPES = {
     ControllerType.PID: CSTR_HDL.ProportionalIntegralDerivative,
     ControllerType.Impedance: CSTR_HDL.ImpedanceController,
@@ -192,13 +192,12 @@ class HandlerState:
         A goal status reads its act's status slot and a timing constraint its elapsed clock; any
         other takes the id in `error_id_by_constraint`, so a monitor reads the error a controller already writes.
         """
-        if isinstance(spec, GoalStatusConstraint):
-            return URIRef(f"{spec.act.uri}.status")
-        if spec.view.elapsed is not None:
-            return owned_uri(em, f"{spec.name}-elapsed", motion)
+        # both were minted with the constraint
+        if isinstance(spec, GoalStatusConstraint) or spec.view.elapsed is not None:
+            return em.constraint_quantities[spec]
         quantity, _along, scalar_kind = error_quantity(em, spec, self.world_quantities)
         error_id = self.error_id_by_constraint.get(spec.uri, f"{evaluator_id(spec)}-err")
-        error_node = owned_uri(em, error_id, spec.parent)
+        error_node = spec.parent.derived_uri(error_id)
         if error_id in self.emitted_error_ids:
             return error_node
         self.emitted_error_ids.add(error_id)
@@ -206,9 +205,10 @@ class HandlerState:
         of_name = geo_prop(quantity.props, "of") if scalar_kind == QuantityType.Pose and quantity is not None else None
         wrt_name = geo_prop(quantity.props, "wrt") if of_name else None
         if of_name and wrt_name:
-            em.graph.add((error_node, GEOM_REL.of, owned_uri(em, of_name, quantity)))
-            em.graph.add((error_node, GEOM_REL["with-respect-to"], owned_uri(em, wrt_name, quantity)))
-            em.graph.add((error_node, GEOM_COORD["as-seen-by"], owned_uri(em, wrt_name, quantity)))
+            seen_by = geo_prop(quantity.props, "as-seen-by") or wrt_name
+            em.graph.add((error_node, GEOM_REL.of, URIRef(of_name)))
+            em.graph.add((error_node, GEOM_REL["with-respect-to"], URIRef(wrt_name)))
+            em.graph.add((error_node, GEOM_COORD["as-seen-by"], URIRef(seen_by)))
         return error_node
 
     def emit_evaluator(self, em: Emission, spec: ConstraintSpecification, motion: GuardedMotion) -> URIRef:
@@ -218,7 +218,7 @@ class HandlerState:
         """
         error_node = self.error_node(em, spec, motion)
         eval_id = evaluator_id(spec)
-        eval_node = owned_uri(em, eval_id, spec.parent)
+        eval_node = spec.parent.derived_uri(eval_id)
         if eval_id not in self.emitted_evaluator_ids:
             self.emitted_evaluator_ids.add(eval_id)
             em.graph.add((eval_node, RDF.type, CSTR_HDL.ConstraintEvaluator))
@@ -365,7 +365,8 @@ def emit_controller_node(em: Emission, handler: ConstraintHandler, controller: A
     command = controller.command
     em.graph.add((controller_node, RDF.type, CSTR_HDL.Controller))
     command_type = controller.command_type
-    if command_type is None and command.is_moment_command:
+    # an impedance commands a force or a moment, by its constraint's kind; state which
+    if command_type is None and (command.is_moment_command or controller.type == ControllerType.Impedance):
         command_type = command.command_type
     if command_type is not None:
         em.graph.add((controller_node, APP["command-type"], Literal(command_type.value)))
@@ -386,32 +387,24 @@ def emit_controller_node(em: Emission, handler: ConstraintHandler, controller: A
 
 
 def emit_controller_limits(em: Emission, controller_node: URIRef, controller: Any) -> None:
-    """A controller's output and integral saturations and its error normalization, each when stated."""
+    """A controller's integral saturation and error normalization, each when stated. Its output
+    saturation clamps the control signals its solver interface states, emitted with them."""
     params = controller.params
-    command = controller.command
-    if params.output_saturation is not None:
-        output = declared_uri(f"output-{controller.name}", controller)
-        runs_on_ivk = isinstance(controller.runs_on, SerialChainSolver) and controller.runs_on.algorithm == "IVK"
-        if controller.type == ControllerType.FeedForward or command.command_type in (
-            QuantityType.Force,
-            QuantityType.Torque,
-        ):
-            output_type = command.command_type
-        elif command.view_subspace in ANGULAR_SUBSPACES:
-            output_type = QuantityType.AngularVelocity if runs_on_ivk else QuantityType.AngularAcceleration
-        else:
-            output_type = QuantityType.LinearVelocity if runs_on_ivk else QuantityType.LinearAcceleration
-        add_quantity(em, output, output_type)
-        emit_saturation(
-            em, controller_node, declared_uri(f"sat-output-{controller.name}", controller), params.output_saturation, output, controller
-        )
     if params.error_normalization is not None:
         emit_angle_normalization(em, controller_node, params.error_normalization, controller, f"err-norm-{controller.name}")
     if params.integral_saturation is not None:
-        integral = declared_uri(f"integral-state-{controller.name}", controller)
+        integral_saturation = params.integral_saturation
+        if integral_saturation.axis_bounds or integral_saturation.subspace_bounds or integral_saturation.joint_bounds:
+            raise TextXSemanticError(
+                f"controller '{controller.name}' bounds its integral state per axis or joint -- the integral "
+                "state is one quantity, bounded by one 'max' or one 'lower' and 'upper'",
+                **get_location(controller),
+            )
+        integral = controller.derived_uri(f"integral-state-{controller.name}")
         em.graph.add((integral, RDF.type, QUDT_SCHEMA.Quantity))
+        em.graph.add((controller_node, CSTR_HDL_EXT["integral-state"], integral))
         emit_saturation(
-            em, controller_node, declared_uri(f"sat-integral-{controller.name}", controller), params.integral_saturation, integral, controller
+            em, controller_node, controller.derived_uri(f"sat-integral-{controller.name}"), params.integral_saturation, integral, controller
         )
 
 
@@ -447,12 +440,12 @@ def emit_controller_signals(
         and spec.view.axis is None
         and command.controlled_axes
         and (isinstance(spec.expr, EqualityConstraint) or spec.view.on is not None)
-        and spec.view_form != ViewForm.DistanceBetween
+        and spec.view_form not in (ViewForm.DistanceBetween, ViewForm.Norm)
     ):
         em.graph.add((state.handler_node, CSTR_HDL.controllers, controller_node))
         return
     if not is_feed_forward:
-        em.graph.add((controller_node, CSTR_HDL["error-signal"], owned_uri(em, error_id, spec.parent)))
+        em.graph.add((controller_node, CSTR_HDL["error-signal"], spec.parent.derived_uri(error_id)))
     if is_feed_forward and isinstance(spec.expr, EqualityConstraint) and spec.expr.reference.quantity is not None:
         plan = em.reference_plans[spec]
         reference = plan.admittance or plan.profile or URIRef(spec.expr.reference.quantity.uri)
@@ -476,10 +469,66 @@ def emit_controller(em: Emission, state: HandlerState, item: Any, order: int) ->
             f"motion '{state.motion.name}' of handler '{state.handler.name}' does not assemble it",
             **location,
         )
+    if spec.view_form == ViewForm.DistanceBetween and controller.type != ControllerType.FeedForward:
+        raise TextXSemanticError(
+            f"controller '{controller.name}' drives '{spec.name}', a distance between two poses -- "
+            "a distance has no direction to push along; drive `norm of <pose>.position` instead, "
+            "with the pose of the moving point wrt the reference",
+            **location,
+        )
+    expr = spec.expr
+    drives_to_zero = (
+        isinstance(expr, EqualityConstraint) and expr.reference.bare is not None and expr.reference.bare.value == 0.0
+    ) or (
+        isinstance(expr, BilateralConstraint)
+        and expr.lower.bare is not None
+        and expr.upper.bare is not None
+        and expr.lower.bare.value == 0.0
+        and expr.upper.bare.value == 0.0
+    )
+    normed = spec.view.quantity if spec.view_form == ViewForm.Norm else None
+    is_speed = isinstance(normed, WorldQuantity) and normed.type == WorldQuantityType.VelocityTwist
+    if (
+        isinstance(normed, WorldQuantity)
+        and normed.type == WorldQuantityType.Pose
+        and spec.view.norm.across is None
+        and drives_to_zero
+    ):
+        raise TextXSemanticError(
+            f"controller '{controller.name}' drives '{spec.name}', a distance, to zero, where the "
+            "direction it pushes along is undefined -- drive the position itself "
+            "(`<pose>.position`) to reach the point",
+            **location,
+        )
+    if is_speed and controller.type != ControllerType.FeedForward and str(spec.view.subspace) == "angvel":
+        raise TextXSemanticError(
+            f"controller '{controller.name}' drives '{spec.name}', an angular speed -- nothing "
+            "computes the angular velocity along a direction; drive its axis components "
+            f"`<{normed.name}>.angvel.<x|y|z>` instead",
+            **location,
+        )
+    if is_speed and controller.type != ControllerType.FeedForward and (
+        controller.direction is None or spec.view.norm.across is not None
+    ):
+        raise TextXSemanticError(
+            f"controller '{controller.name}' drives '{spec.name}', a speed, which has no direction "
+            "to command -- state the direction on the controller with `along <direction>` (and "
+            f"take the norm across nothing), or drive the axis components `<{normed.name}>.linvel.<x|y|z>`",
+            **location,
+        )
+    if controller.direction is not None and not is_speed and not controller.command.is_force_command:
+        raise TextXSemanticError(
+            f"controller '{controller.name}' states `along` but drives '{spec.name}', which is no "
+            "speed -- only a force controller or a controller of `norm of <twist>.linvel` reads it",
+            **location,
+        )
     state.claimed_constraint_uris.add(spec.uri)
     quantity, along_id, _scalar_kind = error_quantity(em, spec, state.world_quantities)
     command = controller.command
-    if command.view_subspace in LINEAR_SUBSPACES and controller.command_type == QuantityType.Torque:
+    if (
+        COMMANDED_SUBSPACE_BY_KIND.get(constraint_kind(spec)) == "linear"
+        and controller.command_type == QuantityType.Torque
+    ):
         raise TextXSemanticError(
             f"controller '{controller.name}' commands a moment on the linear subspace of "
             f"'{spec.name}' -- a linear constraint commands a force ('as force')",
@@ -495,9 +544,20 @@ def emit_controller(em: Emission, state: HandlerState, item: Any, order: int) ->
         )
     controller_node = emit_controller_node(em, state.handler, controller, order)
     solver = item.runs_on
+    commandable = [
+        entry.resolved.name
+        for entry in state.handler.solvers
+        if isinstance(entry.resolved, (SerialChainSolver, CommandForwardingSolver))
+    ]
+    if solver is None and commandable:
+        raise TextXSemanticError(
+            f"controller '{controller.name}' names no solver, and handler "
+            f"'{state.handler.name}' runs {', '.join(commandable)} -- name the one it runs on",
+            **location,
+        )
     check_solver_route(state, controller, solver, location)
     if solver is not None:
-        solver_node = owned_uri(em, f"{solver.name}-{state.handler.name}", state.handler)
+        solver_node = em.solver_nodes[(state.handler, solver)]
         em.graph.add((controller_node, CSTR_HDL_EXT.solver, solver_node))
     emit_controller_limits(em, controller_node, controller)
     emit_controller_signals(em, state, controller_node, controller, quantity, along_id)
@@ -525,7 +585,7 @@ def emit_monitor_signal(em: Emission, state: HandlerState, monitor: Any, monitor
     em.graph.add((monitor_node, CSTR_HDL.event, signal_node))
     em.graph.add((monitor_node, CSTR_HDL["event-queue"], event_loop_node))
     if monitor.fallback is not None:
-        fallback = owned_uri(em, f"motion-{monitor.fallback.name}", monitor.fallback)
+        fallback = URIRef(monitor.fallback.uri)
         em.graph.add((monitor_node, CSTR_HDL_EXT["fallback-motion"], fallback))
     if monitor.debounce_duration is not None:
         debounce = URIRef(f"{monitor.uri}.debounce")
@@ -583,38 +643,58 @@ def emit_monitor_topic(em: Emission, monitor: Any, monitor_node: URIRef, guards:
 
 
 def emit_monitor(em: Emission, state: HandlerState, monitor: Any) -> None:
-    """A handler's monitor over one constraint, a group or a motion's until or when section.
+    """A handler's monitor over one constraint, a group, a motion's until or when section, or a
+    field of a subscribed message.
 
     A section or group monitor is guarded by its expression or group; a monitor over single
-    constraints by each of them.
+    constraints by each of them. A message monitor is guarded by an equality constraint, written
+    like a goal status: its quantity is derived from the topic and names the field, and its
+    reference value is the value the field must equal.
     """
-    target = monitor.constraint
-    if isinstance(target, (UntilMonitorRef, WhenMonitorRef)):
-        section = target.motion.when if isinstance(target, WhenMonitorRef) else target.motion.until
-        items = flatten_constraint_items(section.constraints)
-        expression, _members = section_expression(em, target.motion, section)
-        guard = expression[0] if expression is not None else None
-    elif isinstance(target.constraint, ConstraintGroup):
-        items = target.constraint.constraints
-        guard = URIRef(target.constraint.uri)
-    elif target.constraint.disabled:
-        return
+    error_node = None
+    message = monitor.message
+    if message is not None:
+        condition = URIRef(f"{monitor.uri}.condition")
+        field = URIRef(f"{monitor.uri}.field")
+        reference = URIRef(f"{monitor.uri}.reference")
+        em.graph.add((condition, RDF.type, CSTR.Constraint))
+        em.graph.add((condition, RDF.type, CSTR.EqualityConstraint))
+        em.graph.add((condition, CSTR.quantity, field))
+        em.graph.add((condition, CSTR["reference-value"], reference))
+        em.graph.add((field, PROV.wasDerivedFrom, URIRef(message.topic.uri)))
+        em.graph.add((field, ROS["field-path"], Literal(message.field_path)))
+        match = message.value
+        em.graph.add((reference, RDF.value, URIRef(match.iri) if match.iri is not None else Literal(match.text)))
+        guards = [condition]
     else:
-        items = [target.constraint]
-        guard = None
-    specs = [item.constraint for item in items if not item.constraint.disabled]
-    guards = [guard] if guard is not None else [URIRef(spec.uri) for spec in specs]
-    state.claimed_constraint_uris.update(spec.uri for spec in specs)
-    errors = [state.emit_evaluator(em, spec, target.motion) for spec in specs]
-    if len(errors) == 1:
-        error_node = errors[0]
-    else:
-        error_node = URIRef(f"{monitor.uri}.error")
-        add_quantity(em, error_node, QuantityType.FreeVector)
+        target = monitor.constraint
+        if isinstance(target, (UntilMonitorRef, WhenMonitorRef)):
+            section = target.motion.when if isinstance(target, WhenMonitorRef) else target.motion.until
+            items = flatten_constraint_items(section.constraints)
+            expression, _members = section_expression(em, target.motion, section)
+            guard = expression[0] if expression is not None else None
+        elif isinstance(target.constraint, ConstraintGroup):
+            items = target.constraint.constraints
+            guard = URIRef(target.constraint.uri)
+        elif target.constraint.disabled:
+            return
+        else:
+            items = [target.constraint]
+            guard = None
+        specs = [item.constraint for item in items if not item.constraint.disabled]
+        guards = [guard] if guard is not None else [URIRef(spec.uri) for spec in specs]
+        state.claimed_constraint_uris.update(spec.uri for spec in specs)
+        errors = [state.emit_evaluator(em, spec, target.motion) for spec in specs]
+        if len(errors) == 1:
+            error_node = errors[0]
+        else:
+            error_node = URIRef(f"{monitor.uri}.error")
+            add_quantity(em, error_node, QuantityType.Vector)
     monitor_node = URIRef(monitor.uri)
     emit_monitor_signal(em, state, monitor, monitor_node)
     em.graph.add((monitor_node, RDF.type, CSTR_HDL.Monitor))
-    em.graph.add((monitor_node, CSTR_HDL.error, error_node))
+    if error_node is not None:
+        em.graph.add((monitor_node, CSTR_HDL.error, error_node))
     for guard in guards:
         em.graph.add((monitor_node, CSTR_HDL.constraint, guard))
     if monitor.result_action is not None:
@@ -626,8 +706,11 @@ def emit_monitor(em: Emission, state: HandlerState, monitor: Any) -> None:
 def check_monitor_coverage(state: HandlerState) -> None:
     """Reject a handler leaving an until or when constraint unmonitored, unless a section monitor covers it."""
     handler = state.handler
-    sections = (UntilMonitorRef, WhenMonitorRef)
-    targets = [monitor.constraint.constraint for monitor in handler.monitors if not isinstance(monitor.constraint, sections)]
+    targets = [
+        monitor.constraint.constraint
+        for monitor in handler.monitors
+        if monitor.constraint is not None and not isinstance(monitor.constraint, (UntilMonitorRef, WhenMonitorRef))
+    ]
     until_items = [item.constraint for item in flatten_constraint_items(state.motion.until.constraints)]
     if until_items and not any(isinstance(monitor.constraint, UntilMonitorRef) for monitor in handler.monitors):
         monitored = {target for target in targets if not isinstance(target, ConstraintGroup)}
@@ -652,10 +735,22 @@ def check_monitor_coverage(state: HandlerState) -> None:
 
 def emit_perturbation_wrench(em: Emission, perturbation: Any) -> URIRef:
     """The wrench a perturbation applies: its force and moment parts, summed when it states both."""
-    direction = (perturbation.force_direction or perturbation.moment_direction).quantity.resolved
-    as_seen_by = owned_uri(em, seen_by_frame(direction), direction)
-    point_node = declared_uri(f"point-{perturbation.name}", perturbation)
-    position_node = declared_uri(f"position-{perturbation.name}", perturbation)
+    directions = [
+        ref.quantity.resolved
+        for ref in (perturbation.force_direction, perturbation.moment_direction)
+        if ref is not None
+    ]
+    frames = {seen_by_frame(direction) for direction in directions}
+    if len(frames) > 1:
+        raise TextXSemanticError(
+            f"perturbation '{perturbation.name}' states its force and moment directions in "
+            f"different frames ({', '.join(frames)}); its wrench has one frame",
+            **get_location(perturbation),
+        )
+    direction = directions[0]
+    as_seen_by = URIRef(seen_by_frame(direction))
+    point_node = perturbation.derived_uri(f"point-{perturbation.name}")
+    position_node = perturbation.derived_uri(f"position-{perturbation.name}")
     emit_zero_position_coordinate(em, position_node, point_node, as_seen_by)
     parts = []
     if perturbation.force is not None:
@@ -668,11 +763,22 @@ def emit_perturbation_wrench(em: Emission, perturbation: Any) -> URIRef:
         )
     wrench_nodes = []
     for kind, magnitude, part_direction, op_type, magnitude_predicate in parts:
-        wrench_node = declared_uri(f"wrench-{kind}-{perturbation.name}", perturbation)
+        wrench_node = perturbation.derived_uri(f"wrench-{kind}-{perturbation.name}")
         emit_wrench_coordinate(em, wrench_node, point_node, as_seen_by)
-        op_node = declared_uri(f"compute-wrench-{kind}-{perturbation.name}", perturbation)
+        op_node = perturbation.derived_uri(f"compute-wrench-{kind}-{perturbation.name}")
         em.graph.add((op_node, RDF.type, op_type))
-        em.graph.add((op_node, magnitude_predicate, URIRef(magnitude.quantity.resolved.uri)))
+        magnitude_node = (
+            URIRef(magnitude.quantity.resolved.uri)
+            if magnitude.quantity is not None
+            else emit_context_ref_node(
+                em,
+                magnitude,
+                perturbation,
+                f"{kind}-magnitude-{perturbation.name}",
+                QuantityType.Force if kind == "force" else QuantityType.Torque,
+            )
+        )
+        em.graph.add((op_node, magnitude_predicate, magnitude_node))
         em.graph.add((op_node, RBDYN_OP.direction, URIRef(part_direction.quantity.resolved.uri)))
         if kind == "force":
             em.graph.add((op_node, RBDYN_OP.position, position_node))
@@ -680,9 +786,9 @@ def emit_perturbation_wrench(em: Emission, perturbation: Any) -> URIRef:
         wrench_nodes.append(wrench_node)
     if len(wrench_nodes) == 1:
         return wrench_nodes[0]
-    wrench = declared_uri(f"wrench-{perturbation.name}", perturbation)
+    wrench = perturbation.derived_uri(f"wrench-{perturbation.name}")
     emit_wrench_coordinate(em, wrench, point_node, as_seen_by)
-    add_node = declared_uri(f"add-wrench-{perturbation.name}", perturbation)
+    add_node = perturbation.derived_uri(f"add-wrench-{perturbation.name}")
     em.graph.add((add_node, RDF.type, RBDYN_OP.AddWrench))
     em.graph.add((add_node, RBDYN_OP.in1, wrench_nodes[0]))
     em.graph.add((add_node, RBDYN_OP.in2, wrench_nodes[1]))
@@ -705,6 +811,16 @@ def emit_perturbation(em: Emission, state: HandlerState, perturbation: Any) -> N
                 f"({quantity.type}) as its {role} -- it must be a {expected_kind}",
                 **get_location(perturbation),
             )
+        if (
+            ref is not None
+            and ref.bare is not None
+            and QUDT_KIND_BY_QUANTITY_TYPE[expected_kind] not in DSL_UNITS[ref.bare.unit].kinds
+        ):
+            raise TextXSemanticError(
+                f"perturbation '{perturbation.name}' states its {role} in '{ref.bare.unit}' -- "
+                f"it must be a {expected_kind}",
+                **get_location(ref),
+            )
     node = URIRef(perturbation.uri)
     em.graph.add((node, RDF.type, SIM.Perturbation))
     em.graph.add((node, PROV.wasDerivedFrom, state.handler_node))
@@ -724,7 +840,7 @@ def emit_perturbation(em: Emission, state: HandlerState, perturbation: Any) -> N
     node_type = section_expression_type(perturbation.gate_logic, len(members))
     gate_node = node
     if node_type is not None:
-        gate_node = declared_uri(f"when-{perturbation.name}", perturbation)
+        gate_node = perturbation.derived_uri(f"when-{perturbation.name}")
         em.graph.add((gate_node, RDF.type, node_type))
         em.graph.add((node, CSTR_EXT["has-constraint"], gate_node))
     for spec in members:
@@ -758,7 +874,7 @@ def emit_constraint_handler(
     em.graph.add((state.handler_node, RDF.type, CSTR_HDL.ConstraintHandler))
     emit_context_members(em, state.handler_node, handler)
     em.graph.add((state.handler_node, APP.order, Literal(handler_order)))
-    em.graph.add((state.handler_node, CSTR_HDL.motion, owned_uri(em, f"motion-{motion.name}", motion)))
+    em.graph.add((state.handler_node, CSTR_HDL.motion, URIRef(motion.uri)))
     if handler.runs_in is not None:
         em.graph.add((state.handler_node, CSTR_HDL_EXT["runs-in-state"], URIRef(handler.runs_in.uri)))
     for order, item in enumerate(handler.controllers):

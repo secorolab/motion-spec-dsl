@@ -17,13 +17,12 @@ from support import (
     OCCURRENCE,
     SERVER,
     TOPICS,
-    TWIST,
     UNTIL,
 )
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
-from motion_spec_dsl.vocab import CSTR, GEOM_REL, QUDT_SCHEMA, ROS, SENSORS
+from motion_spec_dsl.vocab import CSTR, QUDT_SCHEMA, ROS, SENSORS
 
 
 def test_the_answer_states_its_status_and_its_result_fields() -> None:
@@ -98,37 +97,6 @@ def test_a_detect_act_locates_its_object_and_its_status_is_an_equality() -> None
     assert (constraint, RDF.type, CSTR.EqualityConstraint) in graph
     reference = graph.value(constraint, CSTR["reference-value"])
     assert str(graph.value(reference, RDF.value)) == "STATUS_SUCCEEDED"
-
-
-def test_a_pose_subscription_states_the_pose_it_reads() -> None:
-    subscribers = """ros (ns=app) {
-    subscribers {
-        table-top: topic "/recognized_objects" message "vision_msgs/msg/Detection3DArray" {
-            observes { <shared.world.pose-table-cam> }
-            pose from results {
-                of:  <table.table_top>,
-                wrt: <ft_tree.wrist_ft_body.wrist_ft_site>,
-            }
-        },
-    },
-}
-
-"""
-    table_in_wrist = """,
-        pose pose-table-cam {
-            of:         <table.table_top>,
-            wrt:        <ft_tree.wrist_ft_body.wrist_ft_site>,
-            as-seen-by: <ft_tree.wrist_ft_body.wrist_ft_site>
-        }"""
-    source = BASE_TEXT.replace(EXEC, subscribers + EXEC, 1).replace(TWIST, TWIST + table_in_wrist, 1)
-    model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    graph = create_motion_spec_model_graph(model, Graph())
-
-    topic = next(graph.subjects(ROS["channel-name"], Literal("/recognized_objects")))
-    assert str(graph.value(topic, ROS["field-path"])) == "results.pose"
-    assert str(graph.value(topic, SOSA.hasFeatureOfInterest)).endswith("/pose-table-cam")
-    observed = graph.value(topic, SOSA.observedProperty)
-    assert str(graph.value(observed, GEOM_REL.of)).endswith("/table_top")
 
 
 def test_a_camera_subscription_reads_the_scenes_camera() -> None:

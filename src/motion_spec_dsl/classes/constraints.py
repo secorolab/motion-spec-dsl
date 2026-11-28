@@ -98,10 +98,14 @@ class ConstraintSpecification(NamedNamespaceObject):
 
     @cached_property
     def motion(self):
-        """The motion whose section holds this constraint; for a derived scalar, the context declaring it."""
+        """The motion whose section holds this constraint; for a derived scalar, the context declaring
+        it; for a perturbation's gate, the motion its handler handles."""
         if isinstance(self.parent, ContextQuantity):
             return self.parent.parent
-        return get_parent_of_type("ConstraintSection", self).parent
+        section = get_parent_of_type("ConstraintSection", self)
+        if section is not None:
+            return section.parent
+        return get_parent_of_type("ConstraintHandler", self).motion
 
     @cached_property
     def world_quantity(self) -> WorldQuantity | None:

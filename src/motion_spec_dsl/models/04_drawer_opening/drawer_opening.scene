@@ -9,7 +9,9 @@ obj set (ns=dro_env) ws_objects {
 }
 
 ws set (ns=dro_env) workspaces {
-    workspace table_ws
+    workspace table_ws,
+    workspace cabinet2_ws,
+    workspace drawer2_open_ws
 }
 
 agn set (ns=dro_agn) agents {
@@ -22,6 +24,8 @@ comp (ns=dro_env) comp_table of ws <workspaces.table_ws> {
     obj <ws_objects.table>
     obj <ws_objects.cabinet1>
     obj <ws_objects.cabinet2>
+    ws <workspaces.cabinet2_ws>
+    ws <workspaces.drawer2_open_ws>
 }
 
 scene (ns=dro_scene) drawer_opening_scene {

@@ -50,7 +50,6 @@ VECTOR_PRIORITY = (
     QuantityType.PlaneAngle,
     QuantityType.Angle,
     QuantityType.Dimensionless,
-    QuantityType.PathParameter,
     QuantityType.Duration,
     QuantityType.LinearVelocity,
     QuantityType.AngularVelocity,
@@ -72,12 +71,12 @@ UNSUPPORTED_CONTEXT_TYPES = {
     QuantityType.AccelerationTwist,
     QuantityType.Wrench,
     QuantityType.Direction,
-    QuantityType.FreeVector,
+    QuantityType.Vector,
 }
 
 VECTOR_COMPONENT_TYPE: dict[ContextDeclarationType, QuantityType] = {
     QuantityType.Direction: QuantityType.Dimensionless,
-    QuantityType.FreeVector: QuantityType.Dimensionless,
+    QuantityType.Vector: QuantityType.Dimensionless,
     QuantityType.Position: QuantityType.Distance,
     QuantityType.LinearVelocity: QuantityType.LinearVelocity,
     QuantityType.Force: QuantityType.Force,
@@ -186,7 +185,10 @@ def infer(expr) -> QuantityType:
                     "they are different kinds of quantity",
                     node,
                 )
-        return first if is_geometry else VECTOR_QUANTITY_TYPE[DIMENSION_VECTOR[first]]
+        # a sum of one kind is that kind; of several, the kind their shared dimension names
+        if is_geometry or all(other == first for other in operand_types[1:]):
+            return first
+        return VECTOR_QUANTITY_TYPE[DIMENSION_VECTOR[first]]
     divisor = node.operands[-1]
     if (
         node.op == "divide"

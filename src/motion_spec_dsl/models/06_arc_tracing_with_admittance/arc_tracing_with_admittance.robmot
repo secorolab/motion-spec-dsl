@@ -1,23 +1,43 @@
 import "arc_tracing_with_admittance.fsm"
-import "../common/table_arm_sim.scenex"
+import "arc_tracing_with_admittance.scenex"
 ns app = "https://secorolab.github.io/models/arc-tracing-with-admittance/"
 ns fsm = "https://secorolab.github.io/models/arc-tracing-with-admittance/fsm/"
 
 exec-context (ns=app) arc-tracing-with-admittance-exec {
-    runs-scene: <table_arm_sim_scene_mjc>
+    runs-scene: <arc_tracing_with_admittance_scene_mjc>
     platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
 }
 
+// The acceptance test's coordinator starts the run with a behaviour goal and observes its poses.
 ros (ns=app) {
     publishers {
-        forward-done: topic "/motion/forward_done" message "diagnostic_msgs/msg/DiagnosticStatus"
+        forward-done: topic "/motion/forward_done" message "diagnostic_msgs/msg/DiagnosticStatus",
+        bdd-events: topic "/bdd/events" message "bdd_ros2_interfaces/msg/Event",
+        scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
+    },
+    action-servers {
+        arc-tracing-bhv: action "/bdd/arctracing_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
+            on-goal: produce event <fsm.E_GOAL>,
+        },
+    },
+    always {
+        publish at 50.0 Hz to <ros.publishers.scene-poses> with {
+            <workspaces.home_ws>: <shared.world.pose-home-spot-base>,
+            <workspaces.touchdown_ws>: <shared.world.pose-touchdown-spot-base>,
+            <workspaces.arc_centre_ws>: <shared.world.pose-arc-centre-base>,
+            <workspaces.arc_end_ws>: <shared.world.pose-arc-end-spot-base>,
+            <agents.gripper1>: <shared.world.pose-ee-base>,
+        },
     }
 }
 
 context (ns=app) shared {
     world {
+        gravity gravity-field {
+            as-seen-by: <world_tree.world_body.world>
+        } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee-base {
             of:         <gripper.g_base.g_pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
@@ -25,6 +45,26 @@ context (ns=app) shared {
         },
         velocity-twist twist-ee-base {
             of:         <gripper.g_base.g_pinch>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        pose pose-home-spot-base {
+            of:         <world_tree.table.home_spot>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        pose pose-touchdown-spot-base {
+            of:         <world_tree.table.touchdown_spot>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        pose pose-arc-centre-base {
+            of:         <world_tree.table.arc_centre>,
+            wrt:        <kinova.base_link.base_link_origin>,
+            as-seen-by: <kinova.base_link.base_link_origin>
+        },
+        pose pose-arc-end-spot-base {
+            of:         <world_tree.table.arc_end_spot>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
@@ -41,6 +81,7 @@ context (ns=app) shared {
             joint: <gripper.g_left_driver_joint>
         },
         wrench ext-force {
+            measured,
             ref-point:  <ft_tree.wrist_ft_body.wrist_ft_site>,
             as-seen-by: <kinova.base_link.base_link_origin>,
             ft-sensor:  <wrist_ft>,
@@ -78,6 +119,28 @@ tolerances {
     linear-velocity:  0.01 m/s,
     position:         0.01 m,
     orientation:      0.01 rad
+}
+
+guarded-motion (ns=app) wait {
+    description: "Hold the current end-effector pose with the gripper open until a behaviour goal arrives"
+
+    context {
+        spec {
+            pose home-pose = snapshot of <shared.world.pose-ee-base> on event <fsm.E_HOME_ENTERED>
+        }
+    }
+
+    when {}
+
+    while {
+        hold-position:    keeping <shared.world.pose-ee-base>.position equal to <spec.home-pose>.position within <shared.spec.satisfied-band>,
+        hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <spec.home-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        align-forearm:    keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone-hold> within <shared.spec.align-band>,
+        hold-elbow-angle: keeping <shared.world.elbow-angle> equal to <shared.spec.elbow-angle-target>,
+        open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until {}
 }
 
 guarded-motion (ns=app) home {
@@ -192,7 +255,11 @@ guarded-motion (ns=app) arc-motion {
             length end-y-lo = <spec.initial-pose>.position.y + <spec.chord-y-lo>,
             length end-y-hi = <spec.initial-pose>.position.y + <spec.chord-y-hi>,
             length end-z    = <spec.initial-pose>.position.z + <spec.chord-z>,
-            pose end-pose = {
+            pose end-pose {
+                of:         <gripper.g_base.g_pinch>,
+                wrt:        <kinova.base_link.base_link_origin>,
+                as-seen-by: <kinova.base_link.base_link_origin>
+            } = {
                 position: (<spec.end-x>, <spec.end-y>, <spec.end-z>) m,
                 orientation: <spec.initial-pose>.orientation rotated by euler { axes: xyz extrinsic, angles: (0.0, 0.0, 45.0) deg }
             },
@@ -293,7 +360,10 @@ constraint-handler (ns=app) handler-home {
     runs-in: <fsm.S_HOME>
     monitors {
         mon-home-settled: monitor <home.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_HOME_SETTLED> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_HOME_SETTLED>,
+                publish: events { <fsm.E_HOME_SETTLED> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -309,8 +379,7 @@ constraint-handler (ns=app) handler-home {
         arm-solver: serial-chain {
             agent:     <agents.arm1>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (0.0, 0.0, 9.81) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         gripper-solver: command-forwarding {
             agent: <agents.gripper1>
@@ -318,12 +387,30 @@ constraint-handler (ns=app) handler-home {
     }
 }
 
+constraint-handler (ns=app) handler-wait {
+    handles: <wait>
+    runs-in: <fsm.S_WAIT>
+    controllers {
+        pid ctrl-wait-hold-position    { constraint: <wait.hold-position>,    Kp: 200, Ki: 100, Kd: 40, decay: 0 },
+        pid ctrl-wait-hold-orientation { constraint: <wait.hold-orientation>, Kp: 120, Ki: 50,  Kd: 80, decay: 0 },
+        pid ctrl-wait-hold-elbow-angle {
+            constraint: <wait.hold-elbow-angle>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },
+            Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad
+        } as torque,
+        feed-forward ctrl-wait-open-gripper { constraint: <wait.open-gripper> } via <handler-home.gripper-solver>
+    }
+    solvers { <handler-home.arm-solver>, <handler-home.gripper-solver> }
+}
+
 constraint-handler (ns=app) handler-touchdown {
     handles: <touchdown>
     runs-in: <fsm.S_TOUCHDOWN>
     monitors {
         mon-touchdown-contact: monitor <touchdown.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_CONTACT> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_CONTACT>,
+                publish: events { <fsm.E_CONTACT> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -380,13 +467,17 @@ constraint-handler (ns=app) handler-arc-motion {
             satisfied for 0.1 s { trigger: event <fsm.E_FORCE_DETECTED> }
         },
         mon-arc-motion-done: monitor <arc-motion.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_ARC_CONTACT> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_ARC_CONTACT>,
+                publish: events { <fsm.E_ARC_CONTACT> } to <ros.publishers.bdd-events>,
+                result: succeeded <ros.action-servers.arc-tracing-bhv> { result.trinary.value: TRUE }
+            }
         }
     }
     controllers {
         pid ctrl-arc-motion-follow-tangent     { constraint: <arc-motion.follow-tangent>, Kp: 20, Ki: 4, Kd: 0, decay: 0 },
         pid ctrl-arc-motion-follow-position    { constraint: <arc-motion.follow-position>, measured-derivative: <shared.world.twist-ee-base>.linvel, Kp: 200, Ki: 0, Kd: 40, decay: 0 },
-        pid ctrl-arc-motion-follow-orientation { constraint: <arc-motion.follow-orientation>, measured-derivative: <shared.world.twist-ee-base>.angvel, Kp: 240, Ki: 0, Kd: 160, decay: 0 },
+        pid ctrl-arc-motion-follow-orientation { constraint: <arc-motion.follow-orientation>, Kp: 240, Ki: 0, Kd: 160, decay: 0 },
         pid ctrl-arc-motion-hold-elbow-angle {
             constraint: <arc-motion.hold-elbow-angle>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },
             Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad
@@ -404,7 +495,10 @@ constraint-handler (ns=app) handler-compliance {
             satisfied for 0.3 s { trigger: event <fsm.E_FORCE_GONE> }
         },
         mon-compliance-table-contact: monitor <compliance.table-contact> {
-            satisfied for 0.3 s { trigger: event <fsm.E_TABLE_CONTACT> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_TABLE_CONTACT>,
+                result: succeeded <ros.action-servers.arc-tracing-bhv> { result.trinary.value: FALSE }
+            }
         }
     }
     controllers {

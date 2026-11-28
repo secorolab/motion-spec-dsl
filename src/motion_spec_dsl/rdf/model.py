@@ -177,6 +177,7 @@ SCALAR_UNIT: dict[Any, Any] = {
     QuantityType.AngularVelocity: QUDT_UNIT["RAD-PER-SEC"],
     QuantityType.LinearAcceleration: QUDT_UNIT["M-PER-SEC2"],
     QuantityType.AngularAcceleration: QUDT_UNIT["RAD-PER-SEC2"],
+    QuantityType.AccelerationEnergy: QUDT_UNIT["N-M2-PER-SEC2"],
     QuantityType.LinearJerk: QUDT_UNIT["M-PER-SEC3"],
     QuantityType.Force: QUDT_UNIT.N,
     QuantityType.Torque: QUDT_UNIT["N-M"],

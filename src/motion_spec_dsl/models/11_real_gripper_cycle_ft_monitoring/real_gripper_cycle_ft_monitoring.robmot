@@ -16,6 +16,9 @@ exec-context (ns=app) real-gripper-cycle-ft-monitoring-exec {
 
 context (ns=app) shared {
     world {
+        gravity gravity-field {
+            as-seen-by: <world_tree.world_body.world>
+        } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee-base {
             of:         <gripper.g_base.g_pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
@@ -25,6 +28,7 @@ context (ns=app) shared {
             joint: <gripper.g_left_driver_joint>
         },
         wrench ext-force {
+            measured,
             ref-point:  <ft_tree.wrist_ft_body.wrist_ft_site>,
             as-seen-by: <kinova.base_link.base_link_origin>,
             ft-sensor:  <wrist_ft>,

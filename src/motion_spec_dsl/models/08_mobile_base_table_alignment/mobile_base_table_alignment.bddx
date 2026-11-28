@@ -1,0 +1,62 @@
+import "mobile_base_table_alignment.bdd"
+import "mobile_base_table_alignment.scenex"
+
+ns acc_exec = "https://secorolab.github.io/models/mobile-base-table-alignment/acceptance/execution/"
+
+bhv impl (ns=acc_exec) align-server {
+    bhv action: "/bdd/align_bhv_server"
+}
+
+obs provider (ns=acc_exec) ground-truth {
+    ros topic: "/sim/ground_truth/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+
+observation (ns=acc_exec) base-pose {
+    provider: <ground-truth> observes var <align-template.base>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) start-spot-pose {
+    provider: <ground-truth> observes var <align-template.start-spot>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) aligned-spot-pose {
+    provider: <ground-truth> observes var <align-template.aligned-spot>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+
+// The most the 40 N centring force moves the base within the horizon (7 mm).
+obs policy (ns=acc_exec) base-at-start-policy
+    for <align-template.base-at-start>
+    horizon: 0.2 seconds
+{
+    observations: { <base-pose>, <start-spot-pose> }
+    evaluator: linear distance {
+        less-than: 0.01 m
+        max time offset: 0.1 s
+    }
+}
+// Half the 5 mm centred band along the edge, the 10 mm contact band across it.
+obs policy (ns=acc_exec) aligned-at-table-policy
+    for <align-template.aligned-at-table>
+    horizon: 0.5 seconds
+{
+    observations: { <base-pose>, <aligned-spot-pose> }
+    evaluator: linear distance {
+        less-than: 0.011 m
+        max time offset: 0.1 s
+    }
+}
+
+Scenario Exec (ns=acc_exec) mujoco-align {
+    variant: <align-story.nominal-align>
+    scene inst: <mobile_base_table_alignment_scene_mjc>
+    bhv: <align-server>
+    policies: {
+        <base-at-start-policy>,
+        <aligned-at-table-policy>
+    }
+}

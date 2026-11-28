@@ -16,7 +16,6 @@ from textx.exceptions import TextXSemanticError
 from motion_spec_dsl.classes.constraints import (
     ANGLE_VIEW_FORMS,
     ConstraintSpecification,
-    EqualityConstraint,
     ViewForm,
 )
 from motion_spec_dsl.classes.context import (
@@ -39,17 +38,16 @@ from motion_spec_dsl.classes.context import (
     WorldQuantity,
     WorldQuantityType,
     geo_prop,
+    geo_prop_value,
     geometric_operand_kind,
     op_tree,
-    path_pose_endpoints,
-    pose_frame_names,
+    pose_frame_props,
     quantity_axis_frame,
     scalar_type,
     seen_by_frame,
     stated_pose_frames,
 )
 from motion_spec_dsl.classes.dimensions import VECTOR_COMPONENT_TYPE, infer
-from motion_spec_dsl.classes.path import PathValue
 
 # an axis of a position and a distance are both metres
 TOLERANCE_DEFAULT_KIND = {
@@ -96,8 +94,6 @@ def constraint_kind(constraint: ConstraintSpecification) -> Any:
     expression what it infers to.
     """
     view = constraint.view
-    if view is None:
-        return None
     if view.elapsed is not None:
         return QuantityType.Duration
     if view.moving is not None or view.progress is not None:
@@ -118,39 +114,6 @@ def constraint_kind(constraint: ConstraintSpecification) -> Any:
         kind = context_subspace_kind(quantity, selected_subspace, axis)
         return kind if kind is not None and selected_subspace is not None else quantity.type
     return infer(op_tree(view.expr))
-
-
-def resolve_world_quantity(
-    ref: WorldQuantity | ContextQuantity, world_quantities: dict[str, WorldQuantity]
-) -> WorldQuantity | None:
-    """REF itself when it is a world quantity, else the one in scope by its name."""
-    if isinstance(ref, WorldQuantity):
-        return ref
-    return world_quantities.get(ref.name)
-
-
-def distance_operand(
-    ref: WorldQuantity | ContextQuantity, world_quantities: dict
-) -> WorldQuantity | ContextQuantity:
-    """A distance endpoint: a world pose, or a context pose such as a snapshot, compared by value."""
-    return resolve_world_quantity(ref, world_quantities) or ref
-
-
-def existing_world_pose(world_quantities: dict, of_frame: str, wrt_frame: str) -> WorldQuantity | None:
-    """The declared world pose of OF_FRAME wrt WRT_FRAME, or None.
-
-    A view reads an already-computed pose: relating two frames is the world model's work.
-    """
-    return next(
-        (
-            quantity
-            for quantity in world_quantities.values()
-            if quantity.type == WorldQuantityType.Pose
-            and geo_prop(quantity.props, "of") == of_frame
-            and geo_prop(quantity.props, "wrt") == wrt_frame
-        ),
-        None,
-    )
 
 
 def derived_view_constraint(quantity: ContextQuantity) -> ConstraintSpecification:
@@ -212,7 +175,8 @@ def constraint_carrier(constraint: ConstraintSpecification, world_quantities: di
         return None
     form = constraint.view_form
     if form is None or form == ViewForm.Norm:
-        return resolve_world_quantity(view.quantity, world_quantities) if view.quantity is not None else None
+        resolved = view.quantity.resolved if view.quantity is not None else None
+        return resolved if isinstance(resolved, WorldQuantity) else None
     return binary_view_carrier(constraint, world_quantities)
 
 
@@ -228,9 +192,13 @@ def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: d
     binary = constraint.view.binary
     motion = constraint.motion
     if form == ViewForm.DistanceBetween:
-        start = distance_operand(binary.left, world_quantities)
-        end = distance_operand(binary.right, world_quantities)
-        start_frame, end_frame = stated_pose_frames(start)[0], stated_pose_frames(end)[0]
+        # a world pose, or a context pose such as a snapshot, compared by value
+        start, end = (
+            ref.resolved if isinstance(ref.resolved, WorldQuantity) else ref
+            for ref in (binary.left, binary.right)
+        )
+        start_frame = geo_prop_value(pose_frame_props(start), "of")
+        end_frame = geo_prop_value(pose_frame_props(end), "of")
         pairs = [
             GeoPropPair(None, GeometricPropKey.Of, frame=end_frame),
             GeoPropPair(None, GeometricPropKey.Wrt, frame=start_frame),
@@ -246,7 +214,7 @@ def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: d
             operand = ref.resolved
             direction = operand.direction.resolved if is_plane else operand
             frames.append(seen_by_frame(direction))
-        pose = existing_world_pose(world_quantities, frames[0], frames[1])
+        pose = world_quantities.between(WorldQuantityType.Pose, frames[0], frames[1])
         if pose is None:
             raise TextXSemanticError(
                 f"'{constraint.name}' relates directions seen by '{frames[0]}' and '{frames[1]}' -- "
@@ -259,19 +227,19 @@ def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: d
     stem = f"geo-distance-{motion.name}-{constraint.name}"
     primitive = binary.right.resolved
     if op_type in LINE_LINE_OPS:
-        frame = geo_prop(binary.left.resolved.direction.resolved.props, "as-seen-by")
+        frame = geo_prop_value(binary.left.resolved.direction.resolved.props, "as-seen-by")
         pairs = [
-            GeoPropPair(None, GeometricPropKey.Of, frame=str(primitive.of.uri)),
+            GeoPropPair(None, GeometricPropKey.Of, frame=primitive.of),
             GeoPropPair(None, GeometricPropKey.Wrt, frame=frame),
             GeoPropPair(None, GeometricPropKey.AsSeenBy, frame=frame),
         ]
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, GeometricProps(None, pairs))
-    point = distance_operand(binary.left, world_quantities)
+    point = binary.left.resolved if isinstance(binary.left.resolved, WorldQuantity) else binary.left
     point_wrt = stated_pose_frames(point)[1]
     primitive_frame = str(primitive.of.uri)
     if op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt:
         return WorldQuantity(motion, WorldQuantityType.Pose, stem, point.props)
-    origin = existing_world_pose(world_quantities, primitive_frame, point_wrt)
+    origin = world_quantities.between(WorldQuantityType.Pose, primitive_frame, point_wrt)
     if origin is None:
         raise TextXSemanticError(
             f"'{constraint.name}' measures from '{primitive.name}' -- no world pose of "
@@ -281,47 +249,3 @@ def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: d
     return WorldQuantity(motion, WorldQuantityType.Pose, stem, origin.props)
 
 
-def compared_world_pose(quantity: ContextQuantity, constraints: list, world_quantities: dict) -> WorldQuantity | None:
-    """The carrier of the first equality constraint holding a world pose to QUANTITY, if any."""
-    for constraint in constraints:
-        reference = constraint.expr.reference if isinstance(constraint.expr, EqualityConstraint) else None
-        if reference is None or reference.quantity is None or reference.quantity.name != quantity.name:
-            continue
-        target = constraint_carrier(constraint, world_quantities)
-        if target is not None:
-            return target
-    return None
-
-
-def pose_frame_source(
-    quantity: ContextQuantity, constraints: list, world_quantities: dict
-) -> tuple[tuple[str, str, str], WorldQuantity | ContextQuantity] | None:
-    """The (of, wrt, as-seen-by) names a literal pose stating none takes, and the quantity naming them.
-
-    In this order: a path it ends, its relative base, a component reference, or the world pose an
-    equality constraint compares it with. None when nothing states them.
-    """
-    value = quantity.value
-    sources = []
-    for sibling in quantity.parent.declaration:
-        if not isinstance(sibling, ContextQuantity) or not isinstance(sibling.value, PathValue):
-            continue
-        endpoints = path_pose_endpoints(sibling)
-        if quantity in endpoints:
-            sources += endpoints
-    relative = value.orientation.relative
-    if relative is not None and relative.base.quantity is not None:
-        sources.append(relative.base.quantity)
-    sources += [
-        ref.quantity
-        for ref in (value.position.ref, value.orientation.ref)
-        if ref is not None and ref.quantity is not None
-    ]
-    compared = compared_world_pose(quantity, constraints, world_quantities)
-    if compared is not None:
-        sources.append(compared)
-    for source in sources:
-        names = pose_frame_names(source)
-        if names is not None:
-            return names, source
-    return None

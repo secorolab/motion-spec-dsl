@@ -1,0 +1,85 @@
+import "arc_tracing_with_admittance.scene"
+
+ns acc = "https://secorolab.github.io/models/arc-tracing-with-admittance/acceptance/"
+ns fsm = "https://secorolab.github.io/models/arc-tracing-with-admittance/fsm/"
+
+Task (ns=acc) arc-tracing-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own events, published by the monitors that raise them: the touchdown ends on contact,
+// the arc ends with the tool resting on the table at the arc's end.
+Event (ns=fsm) E_HOME_SETTLED
+Event (ns=fsm) E_CONTACT
+Event (ns=fsm) E_ARC_CONTACT
+
+Scenario Template (ns=acc) arc-tracing-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <arc-tracing-task>
+
+    var robot
+    var tool
+    var home-workspace
+    var touchdown-workspace
+    var arc-centre-workspace
+    var arc-end-workspace
+
+    Given:
+        tool-at-home: holds(
+            pred(
+                '"{tool}" rests at "{ws}"',
+                tool=<tool>, ws=<home-workspace>
+            ),
+            before <E_HOME_SETTLED>
+        )
+
+    When:
+        Behaviour (ns=acc) arc-tracing-behaviour {
+            duration: from <E_HOME_SETTLED> until <E_ARC_CONTACT>
+            <robot> places <tool> at <arc-end-workspace>
+        }
+
+    Then:
+        (
+            tool-touched-down: holds(
+                pred(
+                    '"{tool}" touches down on the table at "{ws}"',
+                    tool=<tool>, ws=<touchdown-workspace>
+                ),
+                before <E_CONTACT>
+            )
+            and
+            tool-on-arc: holds(
+                pred(
+                    '"{tool}" is back on the arc about "{ws}"',
+                    tool=<tool>, ws=<arc-centre-workspace>
+                ),
+                before <E_ARC_CONTACT>
+            )
+            and
+            tool-at-arc-end: holds(
+                pred(
+                    '"{tool}" ends the arc on the table at "{ws}"',
+                    tool=<tool>, ws=<arc-end-workspace>
+                ),
+                before <E_ARC_CONTACT>
+            )
+        )
+}
+
+User Story (ns=acc) arc-tracing-story {
+    As A "Robot behaviour developer"
+    I Want "To touch the tool down on the table and trace an arc to its end spot"
+    So That "I can verify the motion specification's observable outcome"
+
+    Scenarios:
+        Scenario nominal-arc-tracing {
+            template: <arc-tracing-template>
+            scene: <arc_tracing_with_admittance_scene>
+
+            variation:
+            | <arc-tracing-template.robot> | <arc-tracing-template.tool> | <arc-tracing-template.home-workspace> | <arc-tracing-template.touchdown-workspace> | <arc-tracing-template.arc-centre-workspace> | <arc-tracing-template.arc-end-workspace> |
+            |---|
+            | <agents.arm1> | <agents.gripper1> | <workspaces.home_ws> | <workspaces.touchdown_ws> | <workspaces.arc_centre_ws> | <workspaces.arc_end_ws> |
+        }
+}

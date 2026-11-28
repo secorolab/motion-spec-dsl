@@ -112,6 +112,7 @@ class EL(DefinedNamespace):
 
 class GEOM_ENT(DefinedNamespace):
     Point: URIRef
+    Vector: URIRef
     UnitVector: URIRef
     Frame: URIRef
     KinematicTree: URIRef
@@ -189,6 +190,7 @@ class QUDT_QKIND(DefinedNamespace):
     LinearVelocity: URIRef
     AngularAcceleration: URIRef
     LinearAcceleration: URIRef
+    AccelerationOfGravity: URIRef
     AccelerationEnergy: URIRef
     Torque: URIRef
     Force: URIRef
@@ -627,6 +629,7 @@ class CSTR_HDL_EXT(DefinedNamespace):
         "fallback-motion",
         "debounce-duration",
         "runs-solver",
+        "integral-state",
     ]
 
     _NS = Namespace(f"{URI_SECORO_MM}/task/constraint-handler#")
@@ -685,6 +688,24 @@ class SLV_EXT(DefinedNamespace):
     CommandForwardingSolver: URIRef
     VelocityDistributionSolver: URIRef
     ForceCompositionSolver: URIRef
+    VelocityConstraintSpecification: URIRef
+    PoseConstraintSpecification: URIRef
+    DirectionAligned: URIRef
+    InverseVelocityPseudoInverse: URIRef
+    InverseVelocityGivens: URIRef
+    InverseVelocityNullSpaceOptimization: URIRef
+    InverseVelocityWeightedDampedLeastSquares: URIRef
+    tolerance: URIRef
+    damping: URIRef
+
+    _extras = [
+        "maximum-iterations",
+        "task-weights",
+        "joint-weights",
+        "nullspace-target",
+        "nullspace-weights",
+        "nullspace-gain",
+    ]
 
     _NS = Namespace(f"{URI_SECORO_MM}/task/solver-specification#")
 

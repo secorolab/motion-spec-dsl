@@ -11,3 +11,8 @@ orientation = [0.0, 1.570796, 0.0]
 [ros.joint_states]
 topic = "/joint_states"
 rate  = 100.0
+
+# The simulation clock on /clock, every step [Hz]: the acceptance test's coordinator runs on it,
+# so its stamps are the run's own.
+[ros.clock]
+rate = 1000.0

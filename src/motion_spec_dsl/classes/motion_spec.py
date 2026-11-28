@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
 
-from motion_spec_dsl.classes.common import NamedNamespaceObject
+from motion_spec_dsl.classes.common import IDerivesNodes, NamedNamespaceObject
 from motion_spec_dsl.classes.constraints import flatten_constraint_items
 from motion_spec_dsl.classes.context import QuantityType, authored_enum
 from motion_spec_dsl.classes.coordinates import const_value
@@ -22,7 +22,7 @@ class Model:
         self.specs = specs
 
 
-class ExecutionContext(IHasNamespaceDeclare):
+class ExecutionContext(IHasNamespaceDeclare, IDerivesNodes):
     """The scene and platform a motion specification runs on.
 
     The simulation platform is minted as the context's namespace plus the lowercased simulator
@@ -55,7 +55,7 @@ class ToleranceDefault:
         self.band = band
 
 
-class ContextSpec(IHasNamespaceDeclare):
+class ContextSpec(IHasNamespaceDeclare, IDerivesNodes):
     """A named context block declaring world and context quantities."""
 
     def __init__(self, parent, ns, name, context) -> None:
@@ -63,7 +63,7 @@ class ContextSpec(IHasNamespaceDeclare):
         self.context = context
 
 
-class GuardedMotion(IHasNamespaceDeclare):
+class GuardedMotion(IHasNamespaceDeclare, IDerivesNodes):
     """A guarded motion: its context and its when, while and until sections."""
 
     def __init__(self, parent, ns, name, description, context, detects, sections) -> None:

@@ -11,7 +11,10 @@ obj set (ns=hod_env) ws_objects {
 }
 
 ws set (ns=hod_env) workspaces {
-    workspace table_ws
+    workspace table_ws,
+    workspace pick_ws,
+    workspace meet_ws,
+    workspace place_ws
 }
 
 agn set (ns=hod_agn) agents {
@@ -23,6 +26,9 @@ agn set (ns=hod_agn) agents {
 
 comp (ns=hod_env) comp_table of ws <workspaces.table_ws> {
     obj <ws_objects.table>
+    ws <workspaces.pick_ws>
+    ws <workspaces.meet_ws>
+    ws <workspaces.place_ws>
 }
 
 scene (ns=hod_scene) dual_arm_handover_scene {

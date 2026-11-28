@@ -56,6 +56,7 @@ def test_a_product_of_measured_views_is_accepted_where_only_a_monitor_reads_it()
         BASE_TEXT.replace(
             TWIST,
             TWIST + ",\n        wrench press-wrench {\n"
+            "            commanded,\n"
             "            of:         <gripper.g_base.g_pinch>,\n"
             "            ref-point:  <gripper.g_base.g_pinch>,\n"
             "            as-seen-by: <kinova.base_link.base_link_origin>\n        }",

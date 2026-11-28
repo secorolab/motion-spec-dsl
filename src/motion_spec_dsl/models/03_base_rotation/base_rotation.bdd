@@ -1,0 +1,83 @@
+import "base_rotation.scene"
+
+ns acc = "https://secorolab.github.io/models/base-rotation/acceptance/"
+ns fsm = "https://secorolab.github.io/models/base-rotation/fsm/"
+
+Task (ns=acc) base-rotation-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own events, published by the monitors that raise them: each closes one of the turns.
+Event (ns=fsm) E_HOME_SETTLED
+Event (ns=fsm) E_JOINT_SPACE_DONE
+Event (ns=fsm) E_ARC_DONE
+Event (ns=fsm) E_ANGULAR_VELOCITY_DONE
+
+Scenario Template (ns=acc) base-rotation-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <base-rotation-task>
+
+    var robot
+    var tool
+    var home-workspace
+    var look-workspace
+
+    Given:
+        tool-at-home: holds(
+            pred(
+                '"{tool}" rests at "{ws}"',
+                tool=<tool>, ws=<home-workspace>
+            ),
+            before <E_HOME_SETTLED>
+        )
+
+    When:
+        Behaviour (ns=acc) base-rotation-behaviour {
+            duration: from <E_HOME_SETTLED> until <E_ANGULAR_VELOCITY_DONE>
+            <robot> places <tool> at <look-workspace>
+        }
+
+    Then:
+        (
+            look-by-joint: holds(
+                pred(
+                    '"{tool}" reaches "{ws}" by turning joint 1',
+                    tool=<tool>, ws=<look-workspace>
+                ),
+                before <E_JOINT_SPACE_DONE>
+            )
+            and
+            home-by-arc: holds(
+                pred(
+                    '"{tool}" returns to "{ws}" along the arc',
+                    tool=<tool>, ws=<home-workspace>
+                ),
+                before <E_ARC_DONE>
+            )
+            and
+            look-by-turn-rate: holds(
+                pred(
+                    '"{tool}" reaches "{ws}" at a constant angular velocity',
+                    tool=<tool>, ws=<look-workspace>
+                ),
+                before <E_ANGULAR_VELOCITY_DONE>
+            )
+        )
+}
+
+User Story (ns=acc) base-rotation-story {
+    As A "Robot behaviour developer"
+    I Want "To turn the tool 120 degrees about the arm's base in joint space, back along the arc, and at a constant rate"
+    So That "I can verify the motion specification's observable outcome"
+
+    Scenarios:
+        Scenario nominal-base-rotation {
+            template: <base-rotation-template>
+            scene: <base_rotation_scene>
+
+            variation:
+            | <base-rotation-template.robot> | <base-rotation-template.tool> | <base-rotation-template.home-workspace> | <base-rotation-template.look-workspace> |
+            |---|
+            | <agents.arm1> | <agents.gripper1> | <workspaces.home_ws> | <workspaces.look_ws> |
+        }
+}

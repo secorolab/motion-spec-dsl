@@ -1,0 +1,80 @@
+import "mobile_base_driving.bdd"
+import "mobile_base_driving.scenex"
+
+ns acc_exec = "https://secorolab.github.io/models/mobile-base-driving/acceptance/execution/"
+
+bhv impl (ns=acc_exec) drive-server {
+    bhv action: "/bdd/drive_bhv_server"
+}
+
+obs provider (ns=acc_exec) ground-truth {
+    ros topic: "/sim/ground_truth/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+
+observation (ns=acc_exec) base-pose {
+    provider: <ground-truth> observes var <drive-template.base>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) start-spot-pose {
+    provider: <ground-truth> observes var <drive-template.start-spot>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+
+// The most the base can cover at its 0.30 m/s drive speed within the horizon.
+obs policy (ns=acc_exec) base-at-start-policy
+    for <drive-template.base-at-start>
+    horizon: 0.2 seconds
+{
+    observations: { <base-pose>, <start-spot-pose> }
+    evaluator: linear distance {
+        less-than: 0.06 m
+        max time offset: 0.1 s
+    }
+}
+// Two thirds of the 1.2 m that 4.0 s at 0.30 m/s covers: the castors stall the base until they swivel.
+obs policy (ns=acc_exec) drove-forward-policy
+    for <drive-template.drove-forward>
+    horizon: 0.1 seconds
+{
+    observations: { <base-pose>, <start-spot-pose> }
+    evaluator: linear distance {
+        greater-than: 0.8 m
+        max time offset: 0.1 s
+    }
+}
+// Two drives' drift (0.226 m) plus 0.1 s of travel.
+obs policy (ns=acc_exec) drove-back-policy
+    for <drive-template.drove-back>
+    horizon: 0.1 seconds
+{
+    observations: { <base-pose>, <start-spot-pose> }
+    evaluator: linear distance {
+        less-than: 0.26 m
+        max time offset: 0.1 s
+    }
+}
+// Both drives' and both turns' drift: each holds x and y within 0.02 m/s for 4.0 s.
+obs policy (ns=acc_exec) turned-in-place-policy
+    for <drive-template.turned-in-place>
+{
+    observations: { <base-pose>, <start-spot-pose> }
+    evaluator: linear distance {
+        less-than: 0.46 m
+        max time offset: 0.1 s
+    }
+}
+
+Scenario Exec (ns=acc_exec) mujoco-drive {
+    variant: <drive-story.nominal-drive>
+    scene inst: <mobile_base_driving_scene_mjc>
+    bhv: <drive-server>
+    policies: {
+        <base-at-start-policy>,
+        <drove-forward-policy>,
+        <drove-back-policy>,
+        <turned-in-place-policy>
+    }
+}

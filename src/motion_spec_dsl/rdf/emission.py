@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 SECORO AG (secoro.uni-bremen.de)
 # Author: Vamsi Kalagaturu
-"""The state one emission shares, and the node naming and typing every emitter uses.
+"""The state one emission shares, and the node typing every emitter uses.
 
 Resolution is kept apart from writing: plans and indexes are filled once and read during
 emission, which never queries the graph back for what it already decided.
@@ -9,23 +9,64 @@ emission, which never queries the graph back for what it already decided.
 
 from __future__ import annotations
 
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Any, NamedTuple
 
-from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib.graph import Graph
-from rdflib.namespace import RDF, XSD, Namespace
+from rdflib.namespace import RDF, XSD
 from rdflib.term import Literal, URIRef
+from scene_dsl.classes.geom import Frame
+from scene_dsl.classes.ktree import KinematicTreeInstance, KinematicTreeTemplate
+from textx import get_children, get_children_of_type, get_location, get_parent_of_type
+from textx.exceptions import TextXSemanticError
 from textx.scoping import get_included_models
 
 from motion_spec_dsl.classes.constraint_handler import ConstraintHandler, ControllerEntry
-from motion_spec_dsl.classes.constraints import ConstraintSpecification
-from motion_spec_dsl.classes.context import ContextQuantity, QuantityType, WorldQuantity
-from motion_spec_dsl.classes.motion_spec import Model, ToleranceDefaults
+from motion_spec_dsl.classes.constraints import (
+    ConstraintSpecification,
+    EqualityConstraint,
+    ViewForm,
+)
+from motion_spec_dsl.classes.context import (
+    ContextQuantity,
+    QuantityType,
+    ReferenceGeneratorType,
+    WorldGravity,
+    WorldQuantities,
+    WorldQuantity,
+    WorldQuantityType,
+)
+from motion_spec_dsl.classes.motion_spec import ContextSpec, Model, ToleranceDefaults
 from motion_spec_dsl.classes.units import QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.rdf.model import GRAPH_BINDINGS, QKIND_PREFIXES, SCALAR_UNIT
-from motion_spec_dsl.vocab import GEOM_COORD, MAP, QUDT_QKIND, QUDT_SCHEMA
+from motion_spec_dsl.vocab import GEOM_COORD, GEOM_ENT, QUDT_QKIND, QUDT_SCHEMA
+
+
+class DerivedScalarDeclaration(NamedTuple):
+    """A derived scalar declared in a motion's scope, with that scope's world quantities."""
+
+    declaration: ContextQuantity
+    node: URIRef
+    world_quantities: WorldQuantities
+
+
+class CoordSelection(NamedTuple):
+    """A recorded choice of one coordinate over a pooled relation, written once every
+    coordinate is."""
+
+    selected_for: URIRef
+    activity: URIRef
+    relation: URIRef
+    chosen: URIRef
+    policy: URIRef
+    policy_label: str
+
+
+class OperandKey(NamedTuple):
+    """An operand of an expression's op tree: the tree's stem and its depth-first path."""
+
+    stem: URIRef
+    path: str
 
 
 class Emission:
@@ -39,7 +80,40 @@ class Emission:
             graph.bind(prefix, namespace)
         specs = [spec for included in self.included_models if isinstance(included, Model) for spec in included.specs]
         self.handlers = [spec for spec in specs if isinstance(spec, ConstraintHandler)]
-        self.default_ns_owner = next(iter(self.handlers), None)
+        # by IRI: emitters hold the frames they name as IRIs; scene-dsl states their origins
+        # an instanced tree's frames are copied from its template, so no parse reaches them
+        self.scene_frames: dict[str, Frame] = {
+            str(frame.uri): frame
+            for included in self.included_models
+            for frame in [
+                *(
+                    frame
+                    for frame in get_children(lambda obj: isinstance(obj, Frame), included)
+                    if get_parent_of_type(KinematicTreeTemplate, frame) is None
+                ),
+                *(
+                    frame
+                    for tree in get_children_of_type(KinematicTreeInstance, included)
+                    for body in tree.bodies
+                    for frame in body.frames
+                ),
+            ]
+        }
+        self.shared_contexts = [
+            ctx for spec in specs if isinstance(spec, ContextSpec) for ctx in spec.context
+        ]
+        gravities = [
+            item
+            for ctx in self.shared_contexts
+            if ctx.name == "world"
+            for item in ctx.declaration
+            if isinstance(item, WorldGravity)
+        ]
+        if len(gravities) > 1:
+            raise TextXSemanticError(
+                f"gravity is stated {len(gravities)} times -- the world is in one field",
+                **get_location(gravities[1]),
+            )
         self.tolerance_defaults = {
             entry.kind: entry.band
             for spec in specs
@@ -49,7 +123,10 @@ class Emission:
         self.view_plans: dict[ConstraintSpecification, Any] = {}
         self.derived_scalar_carriers: dict[ContextQuantity, WorldQuantity] = {}
         self.derived_scalar_specs: dict[Any, ConstraintSpecification] = {}
-        self.derived_scalar_declarations: list[tuple[Any, URIRef]] = []
+        self.derived_scalar_declarations: list[DerivedScalarDeclaration] = []
+        # shared context quantities whose triples no motion's world quantities shape: once each
+        self.emitted_context_quantities: set[URIRef] = set()
+        self.direction_poses: dict[URIRef, URIRef] = {}
         self.pose_frames: dict[URIRef, tuple[URIRef, URIRef, URIRef]] = {}
         # relations pool by frame pair
         self.component_relations: dict[tuple[URIRef, str], URIRef] = {}
@@ -64,57 +141,66 @@ class Emission:
             for item in handler.controllers:
                 controller = item.resolved
                 spec = controller.params.constraint.constraint
-                self.controller_by_spec.setdefault(spec, controller)
+                # one constraint node: a controller-made reference cannot be stated twice
+                other = self.controller_by_spec.setdefault(spec, controller)
+                reference_quantity = (
+                    spec.expr.reference.quantity if isinstance(spec.expr, EqualityConstraint) else None
+                )
+                generates_reference = controller.params.profile is not None or (
+                    isinstance(reference_quantity, ContextQuantity)
+                    and reference_quantity.resolved.type == ReferenceGeneratorType.Admittance
+                )
+                if other is not controller and (generates_reference or other.params.profile is not None):
+                    raise TextXSemanticError(
+                        f"constraint '{spec.name}' is driven by controllers '{other.name}' and "
+                        f"'{controller.name}', and its reference comes from a controller's profile "
+                        "or admittance -- the constraint states one reference; alias one controller",
+                        **get_location(item),
+                    )
+                normed = spec.view.quantity if spec.view_form == ViewForm.Norm else None
+                if (
+                    other is not controller
+                    and isinstance(normed, WorldQuantity)
+                    and normed.type == WorldQuantityType.VelocityTwist
+                ):
+                    raise TextXSemanticError(
+                        f"speed '{spec.name}' is driven by controllers '{other.name}' and "
+                        f"'{controller.name}' -- a speed is driven along one controller's "
+                        "`along` direction; drive it with one controller, or alias it",
+                        **get_location(item),
+                    )
                 if controller.params.profile is not None:
-                    self.profiled_controller_by_spec.setdefault(spec, controller)
+                    self.profiled_controller_by_spec[spec] = controller
                 driven_quantity = spec.view.quantity
                 self.driven_quantities.add(driven_quantity.resolved if isinstance(driven_quantity, ContextQuantity) else driven_quantity)
+        self.relation_coordinates: dict[URIRef, dict[URIRef, None]] = {}
+        self.coord_selections: dict[CoordSelection, None] = {}
+        # controllers name it before the solver is emitted
+        self.solver_nodes: dict[tuple[ConstraintHandler, Any], URIRef] = {
+            (handler, item.resolved): handler.derived_uri(f"{item.resolved.name}-{handler.name}")
+            for handler in self.handlers
+            for item in handler.solvers
+        }
         self.expression_plans: dict[URIRef, Any] = {}
         self.emitted_bands: set[URIRef] = set()
         self.emitted_distance_ops: set[str] = set()
-        self.emitted_angle_ops: set[str] = set()
-        self.emitted_geometric_distance_ops: set[str] = set()
+        self.emitted_angle_ops: dict[str, URIRef | None] = {}
+        self.emitted_geometric_distance_ops: dict[str, URIRef] = {}
+        # the gradient a constraint's scalar is driven along: a force's line of action, a moment's axis
+        self.gradient_nodes: dict[ConstraintSpecification, URIRef] = {}
         self.emitted_norm_ops: set[URIRef] = set()
+        # by norm scalar: the direction a pose position's distance grows along
+        self.norm_directions: dict[URIRef, URIRef] = {}
         self.emitted_views: set[URIRef] = set()
         self.emitted_pose_parts: set[URIRef] = set()
         self.pose_parts: dict[tuple[URIRef, str], URIRef] = {}
         self.path_references: dict[Any, URIRef] = {}
         self.followed_paths: dict[Any, tuple[URIRef, URIRef]] = {}
-        # (op tree stem, DFS path) -> operand output node
-        self.operand_outputs: dict[tuple[URIRef, str], URIRef] = {}
+        self.operand_outputs: dict[OperandKey, URIRef] = {}
         self.linear_distance_relations: dict[tuple[str, str], URIRef] = {}
         self.angular_distance_relations: dict[tuple[str, str], URIRef] = {}
         self.motion_time_endpoints: dict[str, tuple[URIRef, URIRef]] = {}
         self.observation_instants: dict[str, URIRef] = {}
-
-
-def owned_uri(em: Emission, name: str, owner: Any) -> URIRef:
-    """A node named in its owner's namespace: a world quantity, a solver, a robot.
-
-    One such node serves every motion that names it; a name scoped to a block takes
-    `declared_uri` instead.
-    """
-    if urlsplit(str(name)).scheme:
-        return URIRef(name)
-    current = owner
-    while current is not None and not isinstance(current, IHasNamespaceDeclare):
-        current = None if isinstance(current, Model) else current.parent
-    if current is None:
-        current = em.default_ns_owner
-    if current is None:
-        raise ValueError(f"'{name}' has no namespace owner to mint its IRI in")
-    return Namespace(str(current.ns.uri))[name]
-
-
-def declared_uri(name: str, declaration: Any) -> URIRef:
-    """A node named under DECLARATION's own IRI, for names written inside a block.
-
-    Two motions may each call their path `trajectory`; minted with `owned_uri` they would
-    collapse onto one node collecting both motions' inputs.
-    """
-    if urlsplit(str(name)).scheme:
-        return URIRef(name)
-    return URIRef(f"{declaration.uri}/{name}")
 
 
 def emit_quantity_kind(em: Emission, node: URIRef, qkind: URIRef) -> None:
@@ -137,29 +223,16 @@ def emit_scalar_quantity(
     return node
 
 
-def add_quantity(em: Emission, node: URIRef, scalar_type: Any) -> None:
-    """Type NODE as a quantity of SCALAR_TYPE, with its kind and canonical unit."""
-    qkind = QUDT_KIND_BY_QUANTITY_TYPE.get(scalar_type) or QUDT_QKIND[scalar_type]
+def add_quantity(em: Emission, node: URIRef, scalar_type: Any, qkind: URIRef | None = None) -> None:
+    """Type NODE as a quantity of SCALAR_TYPE, with its kind (QKIND if given) and canonical unit."""
+    qkind = qkind or QUDT_KIND_BY_QUANTITY_TYPE[scalar_type]
     em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
     if scalar_type == QuantityType.Distance:
         em.graph.add((node, RDF.type, GEOM_COORD.LinearDistanceCoordinate))
+    if scalar_type == QuantityType.Vector:
+        em.graph.add((node, RDF.type, GEOM_ENT.Vector))
     emit_quantity_kind(em, node, qkind)
     em.graph.add((node, QUDT_SCHEMA.unit, SCALAR_UNIT.get(scalar_type, QUDT_UNIT.UNITLESS)))
 
 
-def emit_view(em: Emission, view_node: URIRef) -> None:
-    """Type VIEW_NODE a map:View and remember it, so no emitter queries the graph for it."""
-    em.graph.add((view_node, RDF.type, MAP.View))
-    em.emitted_views.add(view_node)
 
-
-def model_local_path(em: Emission, uri: str) -> str:
-    """An IRI's whole path below the model namespace as one name segment, else its own path.
-
-    The whole path, since two motions may each declare a `start-pose`.
-    """
-    namespace = str(owned_uri(em, "", None))
-    if str(uri).startswith(namespace):
-        return str(uri).removeprefix(namespace).replace("/", "-")
-    _, _, rest = str(uri).partition("://")
-    return rest.replace("/", "-")

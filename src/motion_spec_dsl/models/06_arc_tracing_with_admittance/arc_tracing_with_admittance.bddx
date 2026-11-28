@@ -1,0 +1,98 @@
+import "arc_tracing_with_admittance.bdd"
+import "arc_tracing_with_admittance.scenex"
+
+ns acc_exec = "https://secorolab.github.io/models/arc-tracing-with-admittance/acceptance/execution/"
+
+bhv impl (ns=acc_exec) arc-tracing-server {
+    bhv action: "/bdd/arctracing_bhv_server"
+}
+
+obs provider (ns=acc_exec) ground-truth {
+    ros topic: "/sim/ground_truth/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+
+observation (ns=acc_exec) tool-pose {
+    provider: <ground-truth> observes var <arc-tracing-template.tool>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) home-workspace-pose {
+    provider: <ground-truth> observes var <arc-tracing-template.home-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) touchdown-workspace-pose {
+    provider: <ground-truth> observes var <arc-tracing-template.touchdown-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) arc-centre-workspace-pose {
+    provider: <ground-truth> observes var <arc-tracing-template.arc-centre-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) arc-end-workspace-pose {
+    provider: <ground-truth> observes var <arc-tracing-template.arc-end-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+
+// The satisfied-band the home motion holds the reset pose within.
+obs policy (ns=acc_exec) tool-at-home-policy
+    for <arc-tracing-template.tool-at-home>
+    horizon: 2.0 seconds
+{
+    observations: { <tool-pose>, <home-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.01 m
+        max time offset: 0.1 s
+    }
+}
+// x and y held within the 0.01 m satisfied-band, z within contact-z's 4 mm above the rest height.
+obs policy (ns=acc_exec) tool-touched-down-policy
+    for <arc-tracing-template.tool-touched-down>
+    horizon: 0.3 seconds
+{
+    observations: { <tool-pose>, <touchdown-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.015 m
+        max time offset: 0.1 s
+    }
+}
+// The arc's 0.154236 m radius, give or take its 0.01 m position tolerance and the start's satisfied-band.
+// A push hands the tool to admittance, off the arc, until it lets go: only the arc's last stretch
+// is the arc motion's own.
+obs policy (ns=acc_exec) tool-on-arc-policy
+    for <arc-tracing-template.tool-on-arc>
+    horizon: 0.5 seconds
+{
+    observations: { <tool-pose>, <arc-centre-workspace-pose> }
+    evaluator: linear distance {
+        between: 0.134 m and 0.174 m
+        max time offset: 0.1 s
+    }
+}
+// y within the arc's 0.03 m end band, x on the arc within 0.01 m, z within contact-z's 4 mm.
+obs policy (ns=acc_exec) tool-at-arc-end-policy
+    for <arc-tracing-template.tool-at-arc-end>
+    horizon: 0.3 seconds
+{
+    observations: { <tool-pose>, <arc-end-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.035 m
+        max time offset: 0.1 s
+    }
+}
+
+Scenario Exec (ns=acc_exec) mujoco-arc-tracing {
+    variant: <arc-tracing-story.nominal-arc-tracing>
+    scene inst: <arc_tracing_with_admittance_scene_mjc>
+    bhv: <arc-tracing-server>
+    policies: {
+        <tool-at-home-policy>,
+        <tool-touched-down-policy>,
+        <tool-on-arc-policy>,
+        <tool-at-arc-end-policy>
+    }
+}

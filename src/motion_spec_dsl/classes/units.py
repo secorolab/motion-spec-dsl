@@ -58,9 +58,7 @@ DSL_UNITS: dict[str, DslUnit] = {
     "s": DslUnit(QUDT_UNIT["SEC"], {QUDT_KIND.Time}, (0, 0, 1, 0, 0)),
     "ms": DslUnit(QUDT_UNIT["MilliSEC"], {QUDT_KIND.Time}, (0, 0, 1, 0, 0)),
     "Hz": DslUnit(QUDT_UNIT["HZ"], {QUDT_KIND.Frequency}, None),
-    "1": DslUnit(
-        QUDT_UNIT.UNITLESS, {QUDT_KIND.Dimensionless, QUDT_KIND.FreeVector}, (0, 0, 0, 0, 0)
-    ),
+    "1": DslUnit(QUDT_UNIT.UNITLESS, {QUDT_KIND.Dimensionless}, (0, 0, 0, 0, 0)),
     "kg": DslUnit(QUDT_UNIT["KiloGM"], {QUDT_KIND.Mass}, (1, 0, 0, 0, 0)),
 }
 
@@ -82,11 +80,12 @@ QUDT_KIND_BY_QUANTITY_TYPE: dict[QuantityType, Any] = {
     QuantityType.AngularVelocity: QUDT_KIND.AngularVelocity,
     QuantityType.LinearAcceleration: QUDT_KIND.LinearAcceleration,
     QuantityType.AngularAcceleration: QUDT_KIND.AngularAcceleration,
+    QuantityType.AccelerationEnergy: QUDT_KIND.AccelerationEnergy,
     QuantityType.LinearJerk: QKIND_EXT.LinearJerk,
     QuantityType.Force: QUDT_KIND.Force,
     QuantityType.Torque: QUDT_KIND.Torque,
     QuantityType.Mass: QUDT_KIND.Mass,
-    QuantityType.FreeVector: QUDT_KIND.FreeVector,
+    QuantityType.Vector: QUDT_KIND.Dimensionless,
     QuantityType.Dimensionless: QUDT_KIND.Dimensionless,
     QuantityType.Duration: QUDT_KIND.Time,
     QuantityType.PathParameter: QUDT_KIND.Dimensionless,

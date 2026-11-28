@@ -1,0 +1,60 @@
+import "mobile_base_table_alignment.scene"
+
+ns acc = "https://secorolab.github.io/models/mobile-base-table-alignment/acceptance/"
+ns fsm = "https://secorolab.github.io/models/mobile-base-table-alignment/fsm/"
+
+Task (ns=acc) align-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own event, published by the monitor that raises it: the base has held squared and
+// centred for 0.5 s.
+Event (ns=fsm) E_ALIGNED
+
+Scenario Template (ns=acc) align-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <align-task>
+
+    var robot
+    var base
+    var start-spot
+    var aligned-spot
+
+    Given:
+        base-at-start: holds(
+            <base> is located at <start-spot>,
+            after <scenario-start>
+        )
+
+    When:
+        Behaviour (ns=acc) align-behaviour {
+            duration: from <scenario-start> until <E_ALIGNED>
+            <robot> places <base> at <aligned-spot>
+        }
+
+    Then:
+        aligned-at-table: holds(
+            pred(
+                '"{base}" aligns with the table at "{ws}"',
+                base=<base>, ws=<aligned-spot>
+            ),
+            before <E_ALIGNED>
+        )
+}
+
+User Story (ns=acc) align-story {
+    As A "Robot behaviour developer"
+    I Want "To square the base to the table it holds and centre it between the hands"
+    So That "I can verify the motion specification's observable outcome"
+
+    Scenarios:
+        Scenario nominal-align {
+            template: <align-template>
+            scene: <mobile_base_table_alignment_scene>
+
+            variation:
+            | <align-template.robot> | <align-template.base> | <align-template.start-spot> | <align-template.aligned-spot> |
+            |---|
+            | <agents.eddie> | <agents.eddie> | <workspaces.start_ws> | <workspaces.aligned_ws> |
+        }
+}

@@ -60,7 +60,6 @@ from motion_spec_dsl.classes.context import (
     WorldQuantity,
     WorldQuantityType,
     geo_prop,
-    geo_prop_events,
     geo_prop_value,
     op_tree,
     path_pose_endpoints,
@@ -78,15 +77,13 @@ from motion_spec_dsl.classes.dimensions import DimensionError, infer
 from motion_spec_dsl.classes.motion_spec import ContextDeclReference
 from motion_spec_dsl.classes.path import AdmittanceSpec, ProfileSpec
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
-from motion_spec_dsl.classes.views import existing_world_pose, pose_frame_source
 from motion_spec_dsl.rdf.common import JOINT_TYPES
 from motion_spec_dsl.rdf.emission import (
+    DerivedScalarDeclaration,
     Emission,
     add_quantity,
-    declared_uri,
     emit_quantity_kind,
     emit_scalar_quantity,
-    owned_uri,
 )
 from motion_spec_dsl.rdf.expressions import (
     emit_context_ref_node,
@@ -94,6 +91,7 @@ from motion_spec_dsl.rdf.expressions import (
     emit_op_tree,
 )
 from motion_spec_dsl.rdf.geometry import (
+    WRENCH_UNITS,
     emit_angle_normalization,
     emit_combined_pose_coordinate,
     emit_direction_coordinate,
@@ -102,7 +100,6 @@ from motion_spec_dsl.rdf.geometry import (
     emit_pose_frames,
     emit_snapshot_geometry_metadata,
     emit_wrench_coordinate,
-    frame_origin,
     map_view,
     record_pose_component,
     view_node,
@@ -172,13 +169,7 @@ def path_geometry_node(path: ContextQuantity) -> URIRef:
         shape = "helix"
     else:
         shape = "figure8"
-    return declared_uri(f"{shape}-{path.name}", path)
-
-
-def add_literal_list_once(em: Emission, node: URIRef, predicate: URIRef, values: tuple) -> None:
-    """An RDF list mints fresh blank nodes, so a shared context emitted per motion lists it once."""
-    if (node, predicate, None) not in em.graph:
-        add_literal_list_pred(em.graph, node, predicate, values)
+    return path.derived_uri(f"{shape}-{path.name}")
 
 
 def emit_direction_cosines(em: Emission, node: URIRef, cosine) -> None:
@@ -186,7 +177,7 @@ def emit_direction_cosines(em: Emission, node: URIRef, cosine) -> None:
     for coords, predicate in zip(
         (cosine.x_axis, cosine.y_axis, cosine.z_axis), DIRECTION_COSINE_PREDICATES
     ):
-        add_literal_list_once(em, node, predicate, tuple(float(element.value) for element in coords.values))
+        add_literal_list_pred(em.graph, node, predicate, tuple(float(element.value) for element in coords.values))
 
 
 def emit_after_event_schedule(
@@ -246,13 +237,15 @@ def emit_world_wrench(em: Emission, node: URIRef, quantity: WorldQuantity) -> No
         else None
     )
     sensor_frame = str(ft_sensor.frame.uri) if ft_sensor is not None else None
+    # a sensed wrench is measured at its sensor's frame, which `ft-sensor` states
     reference_name = geo_prop(props, "ref-point") or sensor_frame
-    reference_point = (
-        owned_uri(em, reference_name, quantity)
-        if reference_name
-        else declared_uri(f"point-{quantity.name}-origin", quantity)
-    )
-    em.graph.add((reference_point, RDF.type, GEOM_ENT.Point))
+    if reference_name is None:
+        raise TextXSemanticError(
+            f"wrench '{quantity.name}' states no 'ref-point' and no 'ft-sensor' -- a wrench is "
+            "stated about a point",
+            **get_location(quantity),
+        )
+    reference_point = em.scene_frames[str(reference_name)].origin_uri
     acts_on = geo_prop(props, "of")
     seen_by = geo_prop(props, "as-seen-by") or sensor_frame
     if seen_by is None:
@@ -265,8 +258,8 @@ def emit_world_wrench(em: Emission, node: URIRef, quantity: WorldQuantity) -> No
         em,
         node,
         reference_point,
-        owned_uri(em, seen_by, quantity),
-        owned_uri(em, acts_on, quantity) if acts_on else None,
+        URIRef(seen_by),
+        URIRef(acts_on) if acts_on else None,
     )
     if ft_sensor is not None:
         observation = URIRef(f"{node}-observation")
@@ -294,7 +287,7 @@ def emit_world_wrench(em: Emission, node: URIRef, quantity: WorldQuantity) -> No
             QUDT_UNIT.UNITLESS,
         )
         em.graph.add((observer, EST["filter-constant"], filter_constant))
-    for event in geo_prop_events(props, "re-tare-on"):
+    for event in geo_prop_value(props, "re-tare-on") or ():
         emit_after_event_schedule(em, URIRef(f"{node}-retare-{event.name}-schedule"), node, event)
 
 
@@ -314,23 +307,27 @@ def emit_world_observable(em: Emission, node: URIRef, quantity: WorldQuantity) -
     seen_by_name = geo_prop(props, "as-seen-by")
     joint = geo_prop(props, "joint")
     if quantity.type in JOINT_TYPES and joint:
-        em.graph.add((node, KC_STAT["of-joint"], owned_uri(em, joint, quantity)))
+        em.graph.add((node, KC_STAT["of-joint"], URIRef(joint)))
     normalization = geo_prop_value(props, "normalization")
     if quantity.type == WorldQuantityType.JointPosition and normalization is not None:
         emit_angle_normalization(em, node, normalization, quantity, f"norm-{quantity.name}")
     if of_name:
-        em.graph.add((node, GEOM_REL.of, owned_uri(em, of_name, quantity)))
+        em.graph.add((node, GEOM_REL.of, URIRef(of_name)))
     if wrt_name:
-        em.graph.add((node, GEOM_REL["with-respect-to"], owned_uri(em, wrt_name, quantity)))
+        em.graph.add((node, GEOM_REL["with-respect-to"], URIRef(wrt_name)))
+    if quantity.type == WorldQuantityType.VelocityTwist and not ref_point_name:
+        # a frame's twist is stated at its origin unless the model says otherwise
+        ref_point_name = of_name
+        if not ref_point_name:
+            raise TextXSemanticError(
+                f"twist '{quantity.name}' states no 'ref-point' and no 'of' to take its origin from",
+                **get_location(quantity),
+            )
     if ref_point_name:
-        em.graph.add((node, GEOM_REL["reference-point"], owned_uri(em, ref_point_name, quantity)))
-    elif quantity.type == WorldQuantityType.VelocityTwist:
-        point_node = declared_uri(f"point-{quantity.name}-origin", quantity)
-        em.graph.add((point_node, RDF.type, GEOM_ENT.Point))
-        em.graph.add((node, GEOM_REL["reference-point"], point_node))
+        em.graph.add((node, GEOM_REL["reference-point"], em.scene_frames[str(ref_point_name)].origin_uri))
     seen_by = seen_by_name or (wrt_name if quantity.type == WorldQuantityType.VelocityTwist else None)
     if seen_by:
-        em.graph.add((node, GEOM_COORD["as-seen-by"], owned_uri(em, seen_by, quantity)))
+        em.graph.add((node, GEOM_COORD["as-seen-by"], URIRef(seen_by)))
 
 
 WORLD_QUANTITY_EMITTERS = {
@@ -342,24 +339,28 @@ WORLD_QUANTITY_EMITTERS = {
 def emit_world_quantities(em: Emission, world_quantities: dict[str, WorldQuantity]) -> None:
     """Each world quantity's typing, frames, and how it is observed."""
     for quantity in world_quantities.values():
-        if WORLD_SPECS.get(quantity.type) is None:
-            continue
         node = URIRef(quantity.uri)
         em.graph.add((node, RDF.type, SOSA.ObservableProperty))
         WORLD_QUANTITY_EMITTERS.get(quantity.type, emit_world_observable)(em, node, quantity)
 
 
 def emit_reference_point(em: Emission, quantity: ContextQuantity) -> URIRef:
-    """The point a context value is stated at: its frame owner's ref-point, else its own origin."""
+    """The point a context value is stated at: its frame owner's ref-point, else, for a twist,
+    the origin of the frame it is the twist of."""
     owner = quantity.frame_owner
     name = geo_prop(owner.props, "ref-point")
-    point = (
-        owned_uri(em, name, owner)
-        if name
-        else declared_uri(f"point-{quantity.name}-origin", quantity)
-    )
-    em.graph.add((point, RDF.type, GEOM_ENT.Point))
-    return point
+    if name is None and quantity.type == QuantityType.Wrench:
+        raise TextXSemanticError(
+            f"wrench '{quantity.name}' states no 'ref-point' -- a wrench is stated about a point",
+            **get_location(quantity),
+        )
+    name = name or geo_prop(owner.props, "of")
+    if name is None:
+        raise TextXSemanticError(
+            f"twist '{quantity.name}' states no 'ref-point' and no 'of' to take its origin from",
+            **get_location(quantity),
+        )
+    return em.scene_frames[str(name)].origin_uri
 
 
 def emit_context_wrench(em: Emission, node: URIRef, quantity: ContextQuantity) -> None:
@@ -374,12 +375,19 @@ def emit_context_wrench(em: Emission, node: URIRef, quantity: ContextQuantity) -
             "its coordinates need a frame",
             **get_location(quantity),
         )
+    value = quantity.value
+    units = (
+        (DSL_UNITS[value.torque_unit].iri, DSL_UNITS[value.force_unit].iri)
+        if isinstance(value, WrenchCoordinate)
+        else WRENCH_UNITS
+    )
     emit_wrench_coordinate(
         em,
         node,
         reference_point,
-        owned_uri(em, seen_by, owner),
-        owned_uri(em, acts_on, owner) if acts_on else None,
+        URIRef(seen_by),
+        URIRef(acts_on) if acts_on else None,
+        units,
     )
 
 
@@ -391,18 +399,23 @@ def emit_context_twist(em: Emission, node: URIRef, quantity: ContextQuantity) ->
         em.graph.add((node, RDF.type, rdf_type))
     for qkind in twist_spec.kinds:
         em.graph.add((node, QUDT_SCHEMA.hasQuantityKind, qkind))
-    for unit in twist_spec.units:
+    value = quantity.value
+    if isinstance(value, (VelocityTwistCoordinate, AccelerationTwistCoordinate)):
+        units = (DSL_UNITS[value.angular_unit].iri, DSL_UNITS[value.linear_unit].iri)
+    else:
+        units = twist_spec.units
+    for unit in units:
         em.graph.add((node, QUDT_SCHEMA.unit, unit))
     of_name = geo_prop(owner.props, "of")
     wrt_name = geo_prop(owner.props, "wrt")
     seen_by_name = geo_prop(owner.props, "as-seen-by") or wrt_name
     if of_name:
-        em.graph.add((node, GEOM_REL.of, owned_uri(em, of_name, owner)))
+        em.graph.add((node, GEOM_REL.of, URIRef(of_name)))
     if wrt_name:
-        em.graph.add((node, GEOM_REL["with-respect-to"], owned_uri(em, wrt_name, owner)))
+        em.graph.add((node, GEOM_REL["with-respect-to"], URIRef(wrt_name)))
     em.graph.add((node, GEOM_REL["reference-point"], emit_reference_point(em, quantity)))
     if seen_by_name:
-        em.graph.add((node, GEOM_COORD["as-seen-by"], owned_uri(em, seen_by_name, owner)))
+        em.graph.add((node, GEOM_COORD["as-seen-by"], URIRef(seen_by_name)))
 
 
 CONTEXT_COMPOSITE_EMITTERS: dict[
@@ -489,8 +502,8 @@ def emit_pose_parts(
         em,
         position_node,
         "position",
-        frame_origin(em, pose_of) if pose_of is not None else None,
-        frame_origin(em, pose_wrt) if pose_wrt is not None else None,
+        em.scene_frames[str(pose_of)].origin_uri if pose_of is not None else None,
+        em.scene_frames[str(pose_wrt)].origin_uri if pose_wrt is not None else None,
         pose_seen_by or pose_wrt,
         (URI_QUDT_QK_LENGTH,),
     )
@@ -544,6 +557,14 @@ def emit_path_quantity(
             ("plane-normal", GEOM_PATH["plane-normal"], value.circle.plane_normal),
         ]
     elif value.arc is not None:
+        # the arc turns through the end's orientation as well as reaching its position
+        end = value.arc.end
+        if end.quantity is None or end.selector is not None or end.quantity.resolved.type != QuantityType.Pose:
+            raise TextXSemanticError(
+                f"arc '{quantity.name}' ends at something that is not a whole pose; its end "
+                "names a pose quantity, with no subspace or axis",
+                **get_location(end),
+            )
         path_type, value_kind = GEOM_PATH.Arc, URI_GEOM_TYPE_POSE
         inputs = [
             ("start", GEOM_PATH.start, value.arc.start),
@@ -577,11 +598,27 @@ def emit_path_quantity(
         em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
         frames, owner = pose_frame_names(quantity), quantity
         if frames is None:
-            frames, owner = next(
-                (endpoint_frames, endpoint)
+            stated = {
+                endpoint: endpoint_frames
                 for endpoint in path_pose_endpoints(quantity)
                 if (endpoint_frames := pose_frame_names(endpoint)) is not None
-            )
+            }
+            if len(set(stated.values())) != 1:
+                raise TextXSemanticError(
+                    f"path '{quantity.name}' states no frames, and its endpoints "
+                    + (
+                        "state none either"
+                        if not stated
+                        else "disagree: "
+                        + "; ".join(
+                            f"'{endpoint.name}' is {of_frame} wrt {wrt_frame}"
+                            for endpoint, (of_frame, wrt_frame, _seen_by) in stated.items()
+                        )
+                    )
+                    + " -- a path is the motion of one frame relative to another",
+                    **get_location(quantity),
+                )
+            owner, frames = next(iter(stated.items()))
         emit_combined_pose_coordinate(em, reference, emit_pose_frames(em, reference, frames, owner))
     path_node = path_geometry_node(quantity)
     em.graph.add((path_node, RDF.type, GEOM_PATH.Path))
@@ -597,7 +634,7 @@ def emit_direction_quantity(
 ) -> None:
     """A unit direction: literal or symbolic, or computed from the world pose between two frames."""
     value = quantity.value
-    as_seen_by = owned_uri(em, seen_by_frame(quantity), quantity)
+    as_seen_by = URIRef(seen_by_frame(quantity))
     em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
     em.graph.add((node, RDF.type, GEOM_ENT.UnitVector))
     if not isinstance(value, DirectionBetween):
@@ -609,14 +646,21 @@ def emit_direction_quantity(
         return
     emit_direction_coordinate(em, node, as_seen_by)
     to_frame, from_frame = str(value.to_frame.uri), str(value.from_frame.uri)
-    pose = existing_world_pose(world_quantities, to_frame, from_frame)
+    pose = world_quantities.between(WorldQuantityType.Pose, to_frame, from_frame)
     if pose is None:
         raise TextXSemanticError(
             f"direction '{quantity.name}' points from '{from_frame}' to '{to_frame}' -- no "
             "world pose of the one wrt the other is declared, and the direction reads it at runtime",
             **get_location(quantity),
         )
-    op_node = declared_uri("compute-direction", quantity)
+    bound = em.direction_poses.setdefault(node, URIRef(pose.uri))
+    if bound != URIRef(pose.uri):
+        raise TextXSemanticError(
+            f"direction '{quantity.name}' reads world pose '{bound}' in one motion and "
+            f"'{pose.uri}' in another -- a shared direction reads one pose",
+            **get_location(quantity),
+        )
+    op_node = quantity.derived_uri("compute-direction")
     em.graph.add((op_node, RDF.type, GEOM_OP.PoseToDirection))
     em.graph.add((op_node, GEOM_OP.pose, URIRef(pose.uri)))
     em.graph.add((op_node, GEOM_OP.direction, node))
@@ -627,11 +671,10 @@ def emit_line_or_plane_quantity(
 ) -> None:
     """A line or plane through a frame's origin, along or normal to its direction."""
     is_plane = quantity.type == QuantityType.Plane
-    vector_node = owned_uri(em, str(quantity.direction.uri), quantity)
+    vector_node = URIRef(str(quantity.direction.uri))
     em.graph.add((vector_node, RDF.type, GEOM_ENT.UnitVector))
     em.graph.add((node, RDF.type, GEOM_EXT.Plane if is_plane else GEOM_EXT.Line))
-    frame = owned_uri(em, str(quantity.of.uri), quantity)
-    em.graph.add((node, URI_GEOM_PRED_ORIGIN, frame_origin(em, frame)))
+    em.graph.add((node, URI_GEOM_PRED_ORIGIN, quantity.of.origin_uri))
     em.graph.add((node, GEOM_EXT.normal if is_plane else GEOM_EXT.direction, vector_node))
 
 
@@ -697,17 +740,14 @@ def emit_pose_coordinate_quantity(
     em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[position.unit or "m"].iri))
     angle_unit = orientation.euler.unit if orientation.euler is not None else "rad"
     em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[angle_unit].iri))
-    frames, owner = pose_frame_names(quantity), quantity
+    frames = pose_frame_names(quantity)
     if frames is None:
-        source = pose_frame_source(quantity, constraints, world_quantities)
-        if source is None:
-            raise TextXSemanticError(
-                f"pose '{quantity.name}' states no 'of' or no 'wrt', and no path, base, "
-                "reference or compared world pose states them -- state its frames",
-                **get_location(quantity),
-            )
-        frames, owner = source
-    pose_relation = emit_pose_frames(em, node, frames, owner)
+        raise TextXSemanticError(
+            f"pose '{quantity.name}' states no 'of' or no 'wrt' -- a literal pose states the "
+            "frames its coordinates are in",
+            **get_location(quantity),
+        )
+    pose_relation = emit_pose_frames(em, node, frames, quantity)
     position_node, orientation_node = emit_pose_parts(
         em, node, quantity, pose_relation, orientation
     )
@@ -746,17 +786,24 @@ def emit_relative_orientation(em: Emission, quantity: Any, orientation_node: URI
     base = relative.base.quantity
     base_node = URIRef(base.resolved.uri)
     of_frame, _wrt_frame, base_as_seen_by = stated_pose_frames(base)
-    of_frame_node = owned_uri(em, of_frame, base)
-    base_as_seen_by_node = owned_uri(em, base_as_seen_by, base)
+    of_frame_node = URIRef(of_frame)
+    base_as_seen_by_node = URIRef(base_as_seen_by)
     # the backend reads the composed rotation off the frame
     em.graph.add((orientation_node, GEOM_REL.of, of_frame_node))
     em.graph.add((orientation_node, GEOM_COORD["as-seen-by"], base_as_seen_by_node))
     if relative.frame is not None:
-        delta_basis = owned_uri(em, str(relative.frame.uri), quantity)
+        delta_basis = URIRef(str(relative.frame.uri))
     elif relative.euler.extrinsic:
         delta_basis = base_as_seen_by_node
     else:
         delta_basis = of_frame_node
+    if delta_basis not in (of_frame_node, base_as_seen_by_node):
+        raise TextXSemanticError(
+            f"'{quantity.name}' turns its delta about '{delta_basis}', which is neither the "
+            f"base's own frame '{of_frame}' nor the frame it is seen by '{base_as_seen_by}' -- "
+            "the composition has no change of basis",
+            **get_location(relative),
+        )
     delta_node = URIRef(f"{quantity.uri}.orientation-delta")
     em.graph.add((delta_node, RDF.type, QUDT_SCHEMA.Quantity))
     emit_orientation_type(em, delta_node, relative)
@@ -839,6 +886,8 @@ def emit_scalar_context_metadata(em: Emission, node: URIRef, quantity: Any) -> U
         em.graph.add((node, RDF.type, GEOM_REL.Orientation))
         em.graph.add((node, RDF.type, GEOM_COORD.OrientationCoordinate))
         emit_orientation_type(em, node, None)
+    if quantity.type == QuantityType.Vector:
+        em.graph.add((node, RDF.type, GEOM_ENT.Vector))
     emit_context_composite_metadata(em, node, quantity)
     return SCALAR_UNIT.get(quantity.type, QUDT_UNIT.UNITLESS)
 
@@ -958,14 +1007,11 @@ def emit_coordinate_pair_quantity(
             ("torque", value.torque, value.torque_unit, RBDYN_COORD.torque, QuantityType.Torque),
             ("force", value.force, value.force_unit, RBDYN_COORD.force, QuantityType.Force),
         )
-    em.graph.remove((node, QUDT_SCHEMA.unit, None))
-    for _label, _coords, unit, _predicate, _kind in subspaces:
-        em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[unit].iri))
     for label, coords, unit, predicate, kind in subspaces:
         if isinstance(value, WrenchCoordinate) and all(
             element.ref is None for element in coords.values
         ):
-            add_literal_list_once(em, node, predicate, tuple(float(element.value) for element in coords.values))
+            add_literal_list_pred(em.graph, node, predicate, tuple(float(element.value) for element in coords.values))
             continue
         container = node
         if not isinstance(value, WrenchCoordinate):
@@ -995,7 +1041,7 @@ def emit_derived_scalar_quantity(
     """A scalar a binary view defines; its ops are emitted once every motion's quantities are."""
     kind_unit = emit_scalar_context_metadata(em, node, quantity)
     em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
-    em.derived_scalar_declarations.append((quantity, node))
+    em.derived_scalar_declarations.append(DerivedScalarDeclaration(quantity, node, world_quantities))
 
 
 def emit_measure_quantity(
@@ -1016,6 +1062,12 @@ def emit_vector_quantity(
 ) -> None:
     """A 3-vector of literal or referenced components, in its kind and authored unit."""
     value = quantity.value
+    if value.unit is None:
+        raise TextXSemanticError(
+            f"vector '{quantity.name}' states no unit; write it after the components, "
+            "'= (x, y, z) <unit>'",
+            **get_location(value),
+        )
     emit_scalar_context_metadata(em, node, quantity)
     em.graph.add((node, QUDT_SCHEMA.unit, DSL_UNITS[value.unit].iri))
     em.graph.add((node, RDF.type, GEOM_COORD.VectorXYZ))
@@ -1061,10 +1113,24 @@ def emit_context_quantities(
     """Every context quantity: its kind, unit, frames, and value or how it is computed.
 
     A path, direction, line, plane or generator is emitted by its type, any other by its value's class.
+    A quantity several motions share is emitted once, unless its emitter reads the motion's world
+    quantities (`MOTION_SHAPED_EMITTERS`).
     """
     for quantity in context_quantities.values():
         emit = (
             QUANTITY_TYPE_EMITTERS.get(quantity.type)
             or CONTEXT_VALUE_EMITTERS[type(quantity.value)]
         )
-        emit(em, URIRef(quantity.uri), quantity, constraints, world_quantities)
+        node = URIRef(quantity.uri)
+        if emit not in MOTION_SHAPED_EMITTERS:
+            if node in em.emitted_context_quantities:
+                continue
+            em.emitted_context_quantities.add(node)
+        emit(em, node, quantity, constraints, world_quantities)
+
+
+MOTION_SHAPED_EMITTERS = {
+    emit_direction_quantity,
+    emit_reference_quantity,
+    emit_derived_scalar_quantity,
+}

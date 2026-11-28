@@ -22,6 +22,7 @@ scene inst (ns=tar_mjc) table_arm_real_scene_mjc {
         model ft-mjc as mjcf {
             sys path = '../common/ft_mount.xml'
             map tree <ft_tree> to "wrist_ft_body"
+            map sensor <wrist_ft> force to "wrist_ft_force", torque to "wrist_ft_torque"
         }
 
         force-torque wrist_ft {

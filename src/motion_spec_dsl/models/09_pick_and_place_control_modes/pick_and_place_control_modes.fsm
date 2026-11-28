@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/pick-and-place-control-modes/fsm/"
 
 evt loop (ns=fsm) pick_and_place_control_modes_fsm_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_RUN_STARTED,
     evt E_PICK_ABOVE_READY,
     evt E_PICK_READY,
@@ -24,10 +25,11 @@ evt loop (ns=fsm) pick_and_place_control_modes_fsm_events {
 }
 
 fsm (ns=fsm) pick_and_place_control_modes_fsm {
-    description: "Single-arm pick&place that moves through free space by differential inverse kinematics, descends onto the cube and the table through a joint impedance, and holds by inverse position kinematics while the gripper acts. Grasp loss during transport routes to S_RECOVER, which holds the current pose."
+    description: "Single-arm pick&place, started by a behaviour goal, that moves through free space by differential inverse kinematics, descends onto the cube and the table through a joint impedance, and holds by inverse position kinematics while the gripper acts. Grasp loss during transport routes to S_RECOVER, which holds the current pose."
 
     states {
         S_START,
+        S_WAIT,
         S_HOME,
         S_PICK_ABOVE,
         S_PICK,
@@ -47,7 +49,8 @@ fsm (ns=fsm) pick_and_place_control_modes_fsm {
     end:   <S_DONE>
 
     transitions {
-        T_START_HOME          { from: <S_START>,       to: <S_HOME> },
+        T_START_WAIT          { from: <S_START>,       to: <S_WAIT> },
+        T_WAIT_HOME           { from: <S_WAIT>,        to: <S_HOME> },
         T_HOME_PICK_ABOVE     { from: <S_HOME>,        to: <S_PICK_ABOVE> },
         T_PICK_ABOVE_PICK     { from: <S_PICK_ABOVE>,  to: <S_PICK> },
         T_PICK_GRASP          { from: <S_PICK>,        to: <S_GRASP> },
@@ -65,9 +68,10 @@ fsm (ns=fsm) pick_and_place_control_modes_fsm {
     reactions {
         R_STEP_START {
             when: <pick_and_place_control_modes_fsm_events.E_STEP>,
-            do:   <T_START_HOME>,
+            do:   <T_START_WAIT>,
             fires { <pick_and_place_control_modes_fsm_events.E_RUN_STARTED> }
         },
+        R_GOAL { when: <pick_and_place_control_modes_fsm_events.E_GOAL>, do: <T_WAIT_HOME> },
         R_PICK_ABOVE_READY {
             when: <pick_and_place_control_modes_fsm_events.E_PICK_ABOVE_READY>,
             do:   <T_HOME_PICK_ABOVE>,

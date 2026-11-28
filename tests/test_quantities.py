@@ -37,12 +37,19 @@ from motion_spec_dsl.vocab import (
     CSTR,
     CSTR_EXT,
     GEOM_COORD,
+    GEOM_ENT,
     GEOM_OP,
     GEOM_OP_EXT,
     KC_STAT,
     QUDT_QKIND,
     QUDT_SCHEMA,
     TIME,
+)
+
+# A literal twist is the twist of a frame: stated at its origin, it needs the frame.
+TWIST_FRAMES = (
+    "of: <gripper.g_base.g_pinch>, wrt: <kinova.base_link.base_link_origin>, "
+    "as-seen-by: <kinova.base_link.base_link_origin>"
 )
 
 
@@ -82,14 +89,14 @@ def test_a_quantity_keeps_the_unit_it_was_written_in(declaration, name, value, u
             id="pose",
         ),
         pytest.param(
-            "velocity-twist tw = { angular-velocity: (1.0, 0.0, 0.0) deg/s, "
+            f"velocity-twist tw {{ {TWIST_FRAMES} }} = {{ angular-velocity: (1.0, 0.0, 0.0) deg/s, "
             "linear-velocity: (5.0, 0.0, 0.0) cm/s }",
             "tw",
             {"angular-velocity": "DEG-PER-SEC", "linear-velocity": "CentiM-PER-SEC"},
             id="velocity_twist",
         ),
         pytest.param(
-            "acceleration-twist acc = { angular-acceleration: (1.0, 0.0, 0.0) deg/s^2, "
+            f"acceleration-twist acc {{ {TWIST_FRAMES} }} = {{ angular-acceleration: (1.0, 0.0, 0.0) deg/s^2, "
             "linear-acceleration: (1.0, 0.0, 0.0) m/s^2 }",
             "acc",
             {"angular-acceleration": "DEG-PER-SEC2", "linear-acceleration": "M-PER-SEC2"},
@@ -108,6 +115,24 @@ def test_each_part_of_a_compound_keeps_its_own_unit(declaration, name, units) ->
         assert graph.value(node, QUDT_SCHEMA.unit) == QUDT_UNIT[unit]
 
 
+def test_a_literal_twist_states_only_the_units_it_was_written_in() -> None:
+    """The canonical rad/s and m/s are never written beside the authored units, so a reader
+    taking the node's unit for a part cannot pick the wrong one."""
+    declaration = (
+        f"velocity-twist tw {{ {TWIST_FRAMES} }} = {{ angular-velocity: (1.0, 0.0, 0.0) deg/s, "
+        "linear-velocity: (5.0, 0.0, 0.0) cm/s }"
+    )
+    source = BASE_TEXT.replace(SPEC, f"{SPEC},\n        {declaration}", 1)
+    model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
+    graph = create_motion_spec_model_graph(model, Graph())
+
+    node = next(s for s in graph.subjects(RDF.type, QUDT_SCHEMA.Quantity) if str(s).endswith("/tw"))
+    assert set(graph.objects(node, QUDT_SCHEMA.unit)) == {
+        QUDT_UNIT["DEG-PER-SEC"],
+        QUDT_UNIT["CentiM-PER-SEC"],
+    }
+
+
 def test_an_elapsed_threshold_keeps_the_milliseconds_it_was_written_in() -> None:
     """owl-time has no unit below the second, so the magnitude and unit are qudt's."""
     source = BASE_TEXT.replace(HOLD, f"{HOLD},\n        wait: elapsed less than 10.0 ms", 1)
@@ -120,13 +145,14 @@ def test_an_elapsed_threshold_keeps_the_milliseconds_it_was_written_in() -> None
     assert graph.value(node, QUDT_SCHEMA.unit) == QUDT_UNIT["MilliSEC"]
 
 
-def test_a_free_vector_is_a_dimensionless_vector_of_its_own_kind() -> None:
-    source = BASE_TEXT.replace(SPEC, f"{SPEC},\n        free-vector weights = (1.0, 0.5, 0.0) 1", 1)
+def test_a_vector_is_a_dimensionless_geometric_vector() -> None:
+    source = BASE_TEXT.replace(SPEC, f"{SPEC},\n        vector weights = (1.0, 0.5, 0.0) 1", 1)
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
     graph = create_motion_spec_model_graph(model, Graph())
 
     [node] = [s for s in graph.subjects(RDF.type, QUDT_SCHEMA.Quantity) if str(s).endswith("/weights")]
-    assert graph.value(node, QUDT_SCHEMA.hasQuantityKind) == QKIND.FreeVector
+    assert (node, RDF.type, GEOM_ENT.Vector) in graph
+    assert graph.value(node, QUDT_SCHEMA.hasQuantityKind) == QKIND.Dimensionless
     assert graph.value(node, QUDT_SCHEMA.unit) == QUDT_UNIT["UNITLESS"]
 
 
@@ -200,7 +226,9 @@ def test_relative_orientation_composes_instead_of_decomposing() -> None:
     angles, so a turned base reaches the graph as base + delta, never as angles."""
     source = BASE_TEXT.replace(
         SNAPSHOT,
-        f"{SNAPSHOT},\n            pose turned-pose = {{ position: (0.1, 0.2, 0.3) m,"
+        f"{SNAPSHOT},\n            pose turned-pose {{ of: <gripper.g_base.g_pinch>,"
+        " wrt: <kinova.base_link.base_link_origin>, as-seen-by: <kinova.base_link.base_link_origin> }"
+        " = { position: (0.1, 0.2, 0.3) m,"
         " orientation: <spec.home-pose>.orientation rotated by"
         " euler { axes: xyz extrinsic, angles: (-0.75, 0.0, 0.0) rad } }",
         1,

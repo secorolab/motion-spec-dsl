@@ -1,0 +1,86 @@
+import "base_rotation.bdd"
+import "base_rotation.scenex"
+
+ns acc_exec = "https://secorolab.github.io/models/base-rotation/acceptance/execution/"
+
+bhv impl (ns=acc_exec) base-rotation-server {
+    bhv action: "/bdd/baserotation_bhv_server"
+}
+
+obs provider (ns=acc_exec) ground-truth {
+    ros topic: "/sim/ground_truth/recognized_objects"
+    type: "vision_msgs/msg/Detection3DArray"
+}
+
+observation (ns=acc_exec) tool-pose {
+    provider: <ground-truth> observes var <base-rotation-template.tool>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) home-workspace-pose {
+    provider: <ground-truth> observes var <base-rotation-template.home-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+observation (ns=acc_exec) look-workspace-pose {
+    provider: <ground-truth> observes var <base-rotation-template.look-workspace>
+    time extractor: py { module: bdd_exec_ros2.observation, attr: header_stamp }
+    entity mapper: py { module: bdd_exec_ros2.observation, attr: map_detection3d_array_by_uri }
+}
+
+// The motion specification's position-band.
+obs policy (ns=acc_exec) tool-at-home-policy
+    for <base-rotation-template.tool-at-home>
+    horizon: 2.0 seconds
+{
+    observations: { <tool-pose>, <home-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.02 m
+        max time offset: 0.1 s
+    }
+}
+// The position-band the joint-space turn holds for 0.3 s before it ends.
+obs policy (ns=acc_exec) look-by-joint-policy
+    for <base-rotation-template.look-by-joint>
+    horizon: 0.3 seconds
+{
+    observations: { <tool-pose>, <look-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.02 m
+        max time offset: 0.1 s
+    }
+}
+// The arrive-band the arc holds for 0.3 s before it ends.
+obs policy (ns=acc_exec) home-by-arc-policy
+    for <base-rotation-template.home-by-arc>
+    horizon: 0.3 seconds
+{
+    observations: { <tool-pose>, <home-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.005 m
+        max time offset: 0.1 s
+    }
+}
+// The reach-band box, 0.06 m in x and y (0.085 m across), the turn stops in.
+obs policy (ns=acc_exec) look-by-turn-rate-policy
+    for <base-rotation-template.look-by-turn-rate>
+    horizon: 0.3 seconds
+{
+    observations: { <tool-pose>, <look-workspace-pose> }
+    evaluator: linear distance {
+        less-than: 0.09 m
+        max time offset: 0.1 s
+    }
+}
+
+Scenario Exec (ns=acc_exec) mujoco-base-rotation {
+    variant: <base-rotation-story.nominal-base-rotation>
+    scene inst: <base_rotation_scene_mjc>
+    bhv: <base-rotation-server>
+    policies: {
+        <tool-at-home-policy>,
+        <look-by-joint-policy>,
+        <home-by-arc-policy>,
+        <look-by-turn-rate-policy>
+    }
+}

@@ -94,8 +94,23 @@ scene inst (ns=mba_mjc) mobile_base_table_alignment_scene_mjc {
         anchor: <world_body.world>
         tree <mobile_base_table_alignment_tree>
 
+        // The base's root is defined in its asset, so where it starts is stated from the world's side.
         body world_body {
-            frame world { }
+            frame world {
+                pose world_in_base_start {
+                    wrt: <eddie.base_footprint.base_footprint_origin>
+                    xyz: (0.0, 0.0, 0.0) m
+                    orientation: euler { axes: xyz extrinsic angles: (0, 0, 0) unit: deg }
+                }
+            }
+            // At the height mobile_platform.xml places the base's frame above the floor.
+            frame start_spot {
+                pose start_spot_in_world {
+                    wrt: <world_body.world>
+                    xyz: (0.0, 0.0, 0.218) m
+                    orientation: euler { axes: xyz extrinsic angles: (0, 0, 0) unit: deg }
+                }
+            }
         }
 
         body table {
@@ -105,6 +120,14 @@ scene inst (ns=mba_mjc) mobile_base_table_alignment_scene_mjc {
                     wrt: <world_body.world>
                     xyz: (1.15, -0.35, 0.72) m
                     orientation: euler { axes: xyz extrinsic angles: (0, 0, 90) unit: deg }
+                }
+            }
+            // Where the base's frame stands once centred between the hands, squared to the edge.
+            frame aligned_spot {
+                pose aligned_spot_in_table_top {
+                    wrt: <table.table_top>
+                    xyz: (-0.0003, 1.15, -0.502) m
+                    orientation: euler { axes: xyz extrinsic angles: (0, 0, -90) unit: deg }
                 }
             }
             // Cameras ride the table: a camera needs a body the simulator builds.

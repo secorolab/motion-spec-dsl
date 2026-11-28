@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/dual-arm-pick-and-place/fsm/"
 
 evt loop (ns=fsm) dual_arm_pick_and_place_fsm_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_PICK_ABOVE_READY,
     evt E_PICK_READY,
     evt E_GRASP_READY,
@@ -25,10 +26,11 @@ evt loop (ns=fsm) dual_arm_pick_and_place_fsm_events {
 }
 
 fsm (ns=fsm) dual_arm_pick_and_place_fsm {
-    description: "Two arms facing each other, each pick&placing its own cube in lockstep; paths only home->pick_above, geometric setpoints elsewhere. Grasp-loss on either arm during transport (lift/place_above/place) routes to S_RECOVER, which captures and holds both current poses."
+    description: "Two arms facing each other, each pick&placing its own cube in lockstep, started by a behaviour goal; paths only home->pick_above, geometric setpoints elsewhere. Grasp-loss on either arm during transport (lift/place_above/place) routes to S_RECOVER, which captures and holds both current poses."
 
     states {
         S_START,
+        S_WAIT,
         S_HOME,
         S_PICK_ABOVE,
         S_PICK,
@@ -48,7 +50,8 @@ fsm (ns=fsm) dual_arm_pick_and_place_fsm {
     end:   <S_DONE>
 
     transitions {
-        T_START_HOME          { from: <S_START>,       to: <S_HOME> },
+        T_START_WAIT          { from: <S_START>,       to: <S_WAIT> },
+        T_WAIT_HOME           { from: <S_WAIT>,        to: <S_HOME> },
         T_HOME_PICK_ABOVE     { from: <S_HOME>,        to: <S_PICK_ABOVE> },
         T_PICK_ABOVE_PICK     { from: <S_PICK_ABOVE>,  to: <S_PICK> },
         T_PICK_GRASP          { from: <S_PICK>,        to: <S_GRASP> },
@@ -66,7 +69,12 @@ fsm (ns=fsm) dual_arm_pick_and_place_fsm {
     reactions {
         R_STEP_START {
             when: <dual_arm_pick_and_place_fsm_events.E_STEP>,
-            do:   <T_START_HOME>,
+            do:   <T_START_WAIT>,
+            fires { <dual_arm_pick_and_place_fsm_events.E_HOME_ENTERED> }
+        },
+        R_GOAL {
+            when: <dual_arm_pick_and_place_fsm_events.E_GOAL>,
+            do:   <T_WAIT_HOME>,
             fires { <dual_arm_pick_and_place_fsm_events.E_HOME_ENTERED> }
         },
         R_PICK_ABOVE_READY {

@@ -6,3 +6,8 @@ home = [0.0, 0.2618, 3.1416, -2.2689, 0.0, 0.9599, 1.5708]
 [ros.joint_states]
 topic = "/joint_states"
 rate  = 100.0
+
+# The simulation clock on /clock, every step [Hz]: the acceptance test's coordinator runs on it,
+# so its stamps are the run's own.
+[ros.clock]
+rate = 1000.0

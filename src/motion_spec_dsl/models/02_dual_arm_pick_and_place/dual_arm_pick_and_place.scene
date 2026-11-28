@@ -12,7 +12,11 @@ obj set (ns=ppd_env) ws_objects {
 }
 
 ws set (ns=ppd_env) workspaces {
-    workspace table_ws
+    workspace table_ws,
+    workspace pick1_ws,
+    workspace place1_ws,
+    workspace pick2_ws,
+    workspace place2_ws
 }
 
 agn set (ns=ppd_agn) agents {
@@ -24,6 +28,10 @@ agn set (ns=ppd_agn) agents {
 
 comp (ns=ppd_env) comp_table of ws <workspaces.table_ws> {
     obj <ws_objects.table>
+    ws <workspaces.pick1_ws>
+    ws <workspaces.place1_ws>
+    ws <workspaces.pick2_ws>
+    ws <workspaces.place2_ws>
 }
 
 scene (ns=ppd_scene) dual_arm_pick_and_place_scene {

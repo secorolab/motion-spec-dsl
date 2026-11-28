@@ -1,0 +1,79 @@
+import "mobile_base_driving.scene"
+
+ns acc = "https://secorolab.github.io/models/mobile-base-driving/acceptance/"
+ns fsm = "https://secorolab.github.io/models/mobile-base-driving/fsm/"
+
+Task (ns=acc) drive-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own events, published by the monitors that raise them: the forward drive, the
+// backward drive and the last of the two turns are done.
+Event (ns=fsm) E_FORWARD_DONE
+Event (ns=fsm) E_BACKWARD_DONE
+Event (ns=fsm) E_CCW_DONE
+
+Scenario Template (ns=acc) drive-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <drive-task>
+
+    var robot
+    var base
+    var start-spot
+
+    Given:
+        base-at-start: holds(
+            <base> is located at <start-spot>,
+            after <scenario-start>
+        )
+
+    When:
+        Behaviour (ns=acc) drive-behaviour {
+            duration: from <scenario-start> until <E_CCW_DONE>
+            <robot> places <base> at <start-spot>
+        }
+
+    Then:
+        (
+            drove-forward: holds(
+                pred(
+                    '"{base}" drives forward away from "{ws}"',
+                    base=<base>, ws=<start-spot>
+                ),
+                before <E_FORWARD_DONE>
+            )
+            and
+            drove-back: holds(
+                pred(
+                    '"{base}" drives back to "{ws}"',
+                    base=<base>, ws=<start-spot>
+                ),
+                before <E_BACKWARD_DONE>
+            )
+            and
+            turned-in-place: holds(
+                pred(
+                    '"{base}" turns in place on "{ws}"',
+                    base=<base>, ws=<start-spot>
+                ),
+                from <E_BACKWARD_DONE> until <E_CCW_DONE>
+            )
+        )
+}
+
+User Story (ns=acc) drive-story {
+    As A "Robot behaviour developer"
+    I Want "To drive the base forward and back along a line, then turn it both ways on the spot"
+    So That "I can verify the motion specification's observable outcome"
+
+    Scenarios:
+        Scenario nominal-drive {
+            template: <drive-template>
+            scene: <mobile_base_driving_scene>
+
+            variation:
+            | <drive-template.robot> | <drive-template.base> | <drive-template.start-spot> |
+            |---|
+            | <agents.eddie> | <agents.eddie> | <workspaces.start_ws> |
+        }
+}

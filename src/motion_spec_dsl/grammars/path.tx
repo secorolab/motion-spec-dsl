@@ -47,7 +47,7 @@ Figure8Spec:
         "anchor"       ":" anchor=ContextRef       ","
         "radius"       ":" radius=ContextRef       ","
         "plane-normal" ":" plane_normal=ContextRef
-        ("," "form" ":" form=Figure8Form)?
+        "," "form" ":" form=Figure8Form
     "}"
 ;
 

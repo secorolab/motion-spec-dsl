@@ -11,12 +11,15 @@ from functools import cached_property
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdflib.namespace import Namespace
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
-from motion_spec_dsl.classes.common import NamedNamespaceObject
+from motion_spec_dsl.classes.common import IDerivesNodes, NamedNamespaceObject
 from motion_spec_dsl.classes.constraints import (
     ConstraintSpecification,
     EqualityConstraint,
     GoalStatusConstraint,
+    ViewForm,
     expr_refs,
     flatten_constraint_items,
 )
@@ -29,18 +32,16 @@ from motion_spec_dsl.classes.context import (
     SnapshotValue,
     SubSpace,
     VectorXYZ,
+    WorldGravity,
+    WorldQuantities,
     WorldQuantity,
     WorldQuantityType,
     authored_enum,
 )
 from motion_spec_dsl.classes.coordinates import const_value
-from motion_spec_dsl.classes.motion_spec import (
-    ContextDeclReference,
-    ContextSpec,
-    GuardedMotion,
-    Model,
-)
+from motion_spec_dsl.classes.motion_spec import ContextDeclReference, GuardedMotion
 from motion_spec_dsl.classes.path import AdmittanceSpec, ProfileSpec
+from motion_spec_dsl.classes.views import constraint_kind
 
 COMMAND_TYPES: dict[str | None, QuantityType] = {
     SubSpace.LinVel: QuantityType.LinearVelocity,
@@ -51,14 +52,30 @@ COMMAND_TYPES: dict[str | None, QuantityType] = {
     SubSpace.Torque: QuantityType.Torque,
 }
 
-ANGULAR_SUBSPACES = {
-    "orientation",
-    "rotation",
-    "angular",
-    "angular-velocity",
-    "alignment",
-    "incident-angle",
-    "plane-angle",
+COMMANDED_SUBSPACE_BY_KIND: dict[QuantityType, str] = {
+    **dict.fromkeys(
+        (
+            QuantityType.Distance,
+            QuantityType.Length,
+            QuantityType.Position,
+            QuantityType.LinearVelocity,
+            QuantityType.LinearAcceleration,
+            QuantityType.LinearJerk,
+            QuantityType.Force,
+        ),
+        "linear",
+    ),
+    **dict.fromkeys(
+        (
+            QuantityType.Angle,
+            QuantityType.PlaneAngle,
+            QuantityType.Orientation,
+            QuantityType.AngularVelocity,
+            QuantityType.AngularAcceleration,
+            QuantityType.Torque,
+        ),
+        "angular",
+    ),
 }
 
 LINEAR_AXES = tuple(("linear", axis) for axis in "xyz")
@@ -88,9 +105,6 @@ class UntilMonitorRef:
         self.parent = parent
         self.motion = motion
 
-    def __str__(self) -> str:
-        return f"{self.motion.name}.until"
-
 
 class WhenMonitorRef:
     """A monitor target naming a motion's whole `when` section."""
@@ -101,11 +115,35 @@ class WhenMonitorRef:
         self.parent = parent
         self.motion = motion
 
-    def __str__(self) -> str:
-        return f"{self.motion.name}.when"
+
+class MessageMonitorRef:
+    """What a message monitor watches: a subscribed topic, a field of its message, and the value that field must equal."""
+
+    def __init__(self, parent, topic, path, value) -> None:
+        self.parent = parent
+        self.topic = topic
+        self.path = path
+        self.value = value
+        self.field_path = ".".join(path)
 
 
-class ConstraintHandler(IHasNamespaceDeclare):
+class RosMatchValue:
+    """The value a message field must equal: a literal, a constant, or an IRI written `<ns.name>`."""
+
+    def __init__(self, parent, value, ns, name) -> None:
+        self.parent = parent
+        self.value = value
+        self.ns = ns
+        self.name = name
+        if value is None:
+            self.iri = str(Namespace(ns.uri)[name])
+            self.text = None
+        else:
+            self.iri = None
+            self.text = value.constant or str(value.literal)
+
+
+class ConstraintHandler(IHasNamespaceDeclare, IDerivesNodes):
     """Binds a motion to the controllers, monitors and solvers that realize it."""
 
     def __init__(
@@ -246,10 +284,12 @@ ALLOWED_STATES = {
 
 
 class MonitorEntry(NamedNamespaceObject):
-    """A monitor watching a constraint, acting per state; validation allows one action per kind."""
+    """A monitor watching a constraint or a subscribed message, acting per state; validation
+    allows one action per kind."""
 
-    def __init__(self, parent, name, constraint, states) -> None:
+    def __init__(self, parent, name, message, constraint, states) -> None:
         super().__init__(parent=parent, name=name)
+        self.message = message
         self.constraint = constraint
         self.states = states
         self.actions_by_kind: dict[str, list] = {}
@@ -335,11 +375,12 @@ class ControllerCommandRecord:
 class ControllerEntry(NamedNamespaceObject):
     """A PID, impedance or feed-forward controller driving a constraint."""
 
-    def __init__(self, parent, type, name, params, command_type, apply_at, solver) -> None:
+    def __init__(self, parent, type, name, params, command_type, direction, apply_at, solver) -> None:
         super().__init__(parent=parent, name=name)
         self.type = authored_enum(ControllerType, str(type))
         self.params = params
         self.command_type = authored_enum(QuantityType, command_type) if command_type else None
+        self.direction = direction
         self.apply_at = apply_at
         self.solver = solver
         self.resolved = self
@@ -401,9 +442,15 @@ class ControllerEntry(NamedNamespaceObject):
                 is_joint_impedance_command=True,
             )
         if controller.type == ControllerType.Impedance:
-            command_type = (
-                QuantityType.Torque if view_subspace in ANGULAR_SUBSPACES else QuantityType.Force
-            )
+            subspace = COMMANDED_SUBSPACE_BY_KIND.get(constraint_kind(constraint))
+            if subspace is None:
+                raise TextXSemanticError(
+                    f"impedance controller '{controller.name}' drives '{constraint.name}', a "
+                    f"{constraint_kind(constraint)} -- an impedance commands a force or a moment, "
+                    "so it drives a linear or an angular quantity",
+                    **get_location(controller),
+                )
+            command_type = QuantityType.Torque if subspace == "angular" else QuantityType.Force
         is_force_command = command_type == QuantityType.Force or view_subspace == "force"
         is_joint_quantity = quantity is not None and quantity.type in JOINT_SCALAR_TYPES
         is_posture_torque_command = command_type == QuantityType.Torque and is_joint_quantity
@@ -420,7 +467,8 @@ class ControllerEntry(NamedNamespaceObject):
                 and isinstance(constraint.expr, EqualityConstraint)
             ):
                 controlled_axes = POSE_AXES
-            elif selected_subspace in {SubSpace.Position, SubSpace.LinVel}:
+            # a norm is one scalar, driven along one direction, not per axis
+            elif selected_subspace in {SubSpace.Position, SubSpace.LinVel} and constraint.view_form != ViewForm.Norm:
                 controlled_axes = (("linear", axis),) if axis is not None else LINEAR_AXES
             elif selected_subspace in {SubSpace.Orientation, SubSpace.AngVel}:
                 controlled_axes = (("angular", axis),) if axis is not None else ANGULAR_AXES
@@ -431,13 +479,15 @@ class ControllerEntry(NamedNamespaceObject):
                 if isinstance(binary, AngleBetweenView):
                     reference = binary.right.resolved
                     if isinstance(reference.value, VectorXYZ):
-                        values = reference.value.coords.values
-                        free = max(range(3), key=lambda i: abs(float(values[i].value)))
-                        controlled_axes = tuple(
-                            ("angular", name) for index, name in enumerate("xyz") if index != free
-                        )
-            elif view_subspace == "distance" and selected_subspace is None:
-                controlled_axes = (("linear", "distance"),)
+                        values = [float(element.value) for element in reference.value.coords.values]
+                        # an axis-aligned reference frees exactly its axis; any other frees none
+                        stated = [index for index, value in enumerate(values) if value != 0.0]
+                        if len(stated) == 1:
+                            controlled_axes = tuple(
+                                ("angular", name)
+                                for index, name in enumerate("xyz")
+                                if index != stated[0]
+                            )
         return ControllerCommandRecord(
             controller=controller,
             constraint=constraint,
@@ -462,9 +512,6 @@ class ControllerRef:
     def __init__(self, parent, controller) -> None:
         self.parent = parent
         self.controller = controller
-
-    def __str__(self) -> str:
-        return self.controller.name
 
 
 class ControllerAlias(ControllerEntry):
@@ -589,16 +636,17 @@ class SerialChainSolver(NamedNamespaceObject):
 
     Dynamics (`achd`, `rne`) turn commanded forces into joint torques; forward kinematics
     (`fpk`, `fvk`) only read the chain's pose or twist; inverse kinematics (`ipk`, `ivk`) solve
-    for joint positions or velocities. The inverse solvers take no LIMITS, and `ivk` no
-    GRAVITY_VALUE.
+    for joint positions or velocities. The inverse solvers take no LIMITS. Gravity is the
+    world's, stated once (`WorldGravity`), never per solver.
     """
 
-    def __init__(self, parent, name, agent, algorithm, limits, gravity_value) -> None:
+    def __init__(self, parent, name, agent, algorithm, limits, velocity_ik=None) -> None:
         super().__init__(parent=parent, name=name)
         self.agent = agent
         self.algorithm = SERIAL_CHAIN_ALGORITHMS[algorithm]
         self.limits = limits
-        self.gravity_value = gravity_value
+        # `ivk` alone is the damped least squares the runtime resolves itself; a KDL method names one
+        self.velocity_ik = velocity_ik
         self.resolved = self
 
 
@@ -635,9 +683,6 @@ class SolverRef:
         self.parent = parent
         self.solver = solver
 
-    def __str__(self) -> str:
-        return self.solver.name
-
 
 class SolverAlias(NamedNamespaceObject):
     """A local name for a solver declared in another handler."""
@@ -667,17 +712,9 @@ def resolved_constraint_items(
 
 
 def scoped_contexts(
-    models, motion: GuardedMotion, handler: ConstraintHandler
+    shared: list, motion: GuardedMotion, handler: ConstraintHandler
 ) -> tuple[list, list, list]:
-    """The context blocks in scope for a motion: the shared specs', its own, and its handler's."""
-    shared = [
-        ctx
-        for model in models
-        if isinstance(model, Model)
-        for spec in model.specs
-        if isinstance(spec, ContextSpec)
-        for ctx in spec.context
-    ]
+    """The context blocks in scope for a motion: the SHARED specs', its own, and its handler's."""
     own = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in motion.context]
     handler_contexts = [ctx.ref if isinstance(ctx, ContextDeclReference) else ctx for ctx in handler.context]
     return shared, own, handler_contexts
@@ -694,20 +731,25 @@ def motion_context_quantities(
     candidates += own_declared
     candidates += [item for ctx in handler_contexts if ctx.name == "spec" for item in ctx.declaration]
     refs = [ref for constraint in constraints for ref in expr_refs(constraint.expr)]
-    for solver in handler.solvers:
-        solver = solver.resolved
-        if isinstance(solver, SerialChainSolver) and solver.gravity_value is not None:
-            refs.append(solver.gravity_value.ref)
     candidates += [ref.quantity for ref in refs if ref is not None]
     for controller in handler.controllers:
         profile = controller.resolved.params.profile
         if profile is None:
             continue
         candidates.append(profile.quantity.resolved)
+    own_names = {quantity.name for quantity in own_declared if isinstance(quantity, ContextQuantity)}
     quantities: dict[str, ContextQuantity] = {}
     for quantity in candidates:
-        if isinstance(quantity, ContextQuantity):
-            quantities.setdefault(quantity.name, quantity)
+        if not isinstance(quantity, ContextQuantity):
+            continue
+        other = quantities.setdefault(quantity.name, quantity)
+        # the motion's own declaration shadows a shared one; two others cannot be told apart
+        if other is not quantity and quantity.name not in own_names:
+            raise TextXSemanticError(
+                f"two context quantities named '{quantity.name}' are in scope here, neither "
+                "declared by the motion itself -- rename one",
+                **get_location(quantity),
+            )
     for quantity in own_declared:
         if isinstance(quantity, ContextQuantity):
             quantities[quantity.name] = quantity
@@ -740,18 +782,34 @@ def motion_world_quantities(
     views += context_value_views(context_quantities)
     views += [controller.resolved.params.measured_derivative for controller in handler.controllers]
     own_declared = [item for ctx in own if ctx.name == "world" for item in ctx.declaration]
+    handler_declared = [item for ctx in handler_contexts if ctx.name == "world" for item in ctx.declaration]
+    for item in (*own_declared, *handler_declared):
+        if isinstance(item, WorldGravity):
+            raise TextXSemanticError(
+                f"gravity '{item.name}' is stated for one motion -- the field is the world's, "
+                "state it once in a shared context",
+                **get_location(item),
+            )
     candidates = [item for ctx in shared if ctx.name == "world" for item in ctx.declaration]
     candidates += own_declared
-    candidates += [item for ctx in handler_contexts if ctx.name == "world" for item in ctx.declaration]
+    candidates += handler_declared
     for view in views:
         if view is None:
             continue
         candidates.append(view.quantity)
         if view.binary is not None:
             candidates.extend((view.binary.left, view.binary.right))
+    own_names = {item.resolved.name for item in own_declared if isinstance(item, WorldQuantity)}
     quantities: dict[str, WorldQuantity] = {}
     for item in candidates:
-        if isinstance(item, WorldQuantity):
-            quantities.setdefault(item.resolved.name, item.resolved)
+        if not isinstance(item, WorldQuantity):
+            continue
+        other = quantities.setdefault(item.resolved.name, item.resolved)
+        if other is not item.resolved and item.resolved.name not in own_names:
+            raise TextXSemanticError(
+                f"two world quantities named '{item.resolved.name}' are in scope here, neither "
+                "declared by the motion itself -- rename one",
+                **get_location(item.resolved),
+            )
     quantities.update({item.resolved.name: item.resolved for item in own_declared if isinstance(item, WorldQuantity)})
-    return quantities
+    return WorldQuantities(quantities)

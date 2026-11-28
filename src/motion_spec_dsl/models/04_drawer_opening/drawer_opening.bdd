@@ -1,0 +1,74 @@
+import "drawer_opening.scene"
+
+ns acc = "https://secorolab.github.io/models/drawer-opening/acceptance/"
+ns fsm = "https://secorolab.github.io/models/drawer-opening/fsm/"
+
+Task (ns=acc) drawer-opening-task
+
+Event (ns=acc) scenario-start
+Event (ns=acc) scenario-end
+// The FSM's own events, published by the monitors that raise them: the pull of cabinet 2's
+// drawer runs from the gripper centred on its bar until the drawer is out, the press holding
+// the cabinet from the closed grasp on.
+Event (ns=fsm) E_AT_HANDLE2
+Event (ns=fsm) E_GRASPED2
+Event (ns=fsm) E_OPENED2
+
+Scenario Template (ns=acc) drawer-opening-template {
+    duration: from <scenario-start> until <scenario-end>
+    task: <drawer-opening-task>
+
+    var robot
+    var presser
+    var cabinet
+    var cabinet-workspace
+    var open-workspace
+
+    Given:
+        cabinet-at-spot: holds(
+            <cabinet> is located at <cabinet-workspace>,
+            before <E_AT_HANDLE2>
+        )
+
+    When:
+        Behaviour (ns=acc) drawer-opening-behaviour {
+            duration: from <E_AT_HANDLE2> until <E_OPENED2>
+            <robot> picks <cabinet> and places at <open-workspace>
+        }
+
+    Then:
+        (
+            cabinet-held-down: holds(
+                pred(
+                    '"{rob}" holds "{obj}" down',
+                    rob=<presser>, obj=<cabinet>
+                ),
+                from <E_GRASPED2> until <E_OPENED2>
+            )
+            and
+            drawer-opened: holds(
+                pred(
+                    '"{rob}" pulls the drawer of "{obj}" open to "{ws}"',
+                    rob=<robot>, obj=<cabinet>, ws=<open-workspace>
+                ),
+                before <E_OPENED2>
+            )
+        )
+}
+
+User Story (ns=acc) drawer-opening-story {
+    As A "Robot behaviour developer"
+    I Want "To pull the stiff drawer out of the cabinet the second arm holds down"
+    So That "I can verify the motion specification's observable outcome"
+
+    Scenarios:
+        Scenario nominal-drawer-opening {
+            template: <drawer-opening-template>
+            scene: <drawer_opening_scene>
+
+            variation:
+            | <drawer-opening-template.cabinet> | <drawer-opening-template.cabinet-workspace> | <drawer-opening-template.open-workspace> | <drawer-opening-template.robot> | <drawer-opening-template.presser> |
+            |---|
+            | <ws_objects.cabinet2> | <workspaces.cabinet2_ws> | <workspaces.drawer2_open_ws> | <agents.arm1> | <agents.arm2> |
+        }
+}

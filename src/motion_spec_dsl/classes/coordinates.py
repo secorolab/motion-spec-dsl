@@ -56,6 +56,9 @@ class EulerAngles:
         self.axes = axes
         self.extrinsic = extrinsic
         self.angles = angles
+        # a referenced angle is read in SI from its own unit; a literal one states its unit here
+        if unit is None and any(element.ref is None for element in angles.values):
+            raise ValueError("Euler angles written as numbers state their unit, 'rad' or 'deg'")
         self.unit = unit or "rad"
 
 

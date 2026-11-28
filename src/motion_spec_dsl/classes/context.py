@@ -10,8 +10,6 @@ from enum import StrEnum
 from functools import cached_property
 from typing import Any, TypeVar
 
-from rdf_utils.models.textx import IHasNamespaceDeclare
-from rdflib.namespace import Namespace
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
@@ -20,7 +18,6 @@ from motion_spec_dsl.classes.coordinates import (
     PoseCoordinate,
     const_value,
 )
-from motion_spec_dsl.classes.path import PathValue
 
 EnumT = TypeVar("EnumT", bound=StrEnum)
 
@@ -51,21 +48,55 @@ class WorldQuantity(NamedNamespaceObject):
         self.type = authored_enum(WorldQuantityType, str(type))
         self.props = props
         self.resolved = self
+        roles = [
+            str(pair.key)
+            for pair in (props.pairs if props else ())
+            if str(pair.key) in ("commanded", "measured")
+        ]
         if self.type != WorldQuantityType.Wrench:
+            if roles:
+                raise ValueError(f"'{self.name}' states '{roles[0]}', which only a wrench states")
             return
+        if len(roles) != 1:
+            raise ValueError(
+                f"wrench '{self.name}' states {' and '.join(roles) or 'neither commanded nor measured'}"
+                " -- a wrench is commanded or measured, and says which"
+            )
         ft_sensor = geo_prop_value(props, "ft-sensor")
         is_estimated = geo_prop_value(props, "estimated-from") is not None
+        if roles[0] == "measured" and ft_sensor is None and not is_estimated:
+            raise ValueError(
+                f"wrench '{self.name}' is measured but names no ft-sensor and no estimated-from"
+            )
+        if roles[0] == "commanded" and (ft_sensor is not None or is_estimated):
+            raise ValueError(
+                f"wrench '{self.name}' is commanded but names a measurement source -- a commanded "
+                "wrench is written by its controller, not read from a sensor"
+            )
         if ft_sensor is not None and is_estimated:
             raise ValueError(
                 f"wrench '{self.name}' names both ft-sensor and estimated-from -- a wrench is "
                 "measured or estimated, not both"
             )
         # no implicit tare at startup
-        if (ft_sensor is not None or is_estimated) and not geo_prop_events(props, "re-tare-on"):
+        if (ft_sensor is not None or is_estimated) and not geo_prop_value(props, "re-tare-on"):
             raise ValueError(
                 f"wrench '{self.name}' names no re-tare-on events -- name the run-start event "
                 "to tare once at startup"
             )
+
+
+class WorldGravity(NamedNamespaceObject):
+    """The uniform gravitational field the world is in: one stated value every chain's root
+    acceleration and the simulator's gravity derive from."""
+
+    def __init__(self, parent, name, as_seen_by, coords, unit) -> None:
+        super().__init__(parent=parent, name=name)
+        self.as_seen_by = as_seen_by
+        self.coords = coords
+        self.unit = unit
+        if any(element.ref is not None for element in coords.values):
+            raise ValueError(f"gravity '{name}' states its components as numbers -- it is a stated field")
 
 
 class WorldQuantityAlias(WorldQuantity):
@@ -80,10 +111,46 @@ class WorldQuantityAlias(WorldQuantity):
         self.props = ref.props
 
 
+class WorldQuantities(dict):
+    """World quantities by name, and by the (type, of, wrt) each one relates."""
+
+    def __init__(self, quantities: dict[str, WorldQuantity]) -> None:
+        super().__init__(quantities)
+        self.by_frames: dict[tuple, list[WorldQuantity]] = {}
+        for quantity in self.values():
+            of_frame = geo_prop(quantity.props, "of")
+            wrt_frame = geo_prop(quantity.props, "wrt")
+            if of_frame is not None and wrt_frame is not None:
+                self.by_frames.setdefault((quantity.type, of_frame, wrt_frame), []).append(quantity)
+
+    def between(self, quantity_type, of_frame: str, wrt_frame: str) -> WorldQuantity | None:
+        """The world quantity of QUANTITY_TYPE relating OF_FRAME to WRT_FRAME, or None.
+
+        Raises:
+            TextXSemanticError: several do -- two seen in different frames are both legitimate,
+                but a view reading the relation cannot tell which one it means.
+        """
+        found = self.by_frames.get((quantity_type, of_frame, wrt_frame), [])
+        if len(found) > 1:
+            raise TextXSemanticError(
+                f"world quantities {', '.join(repr(q.name) for q in found)} are all the "
+                f"{quantity_type} of '{of_frame}' wrt '{wrt_frame}'; a view reading it cannot tell "
+                "which one it means",
+                **get_location(found[1]),
+            )
+        return found[0] if found else None
+
+
 class GeometricProps:
     def __init__(self, parent, pairs) -> None:
         self.parent = parent
         self.pairs = pairs
+        keys = [str(pair.key) for pair in pairs]
+        repeated = {key for key in keys if keys.count(key) > 1}
+        if repeated:
+            raise ValueError(
+                f"geometric props state {', '.join(repeated)} more than once -- each is one fact"
+            )
 
 
 class GeometricPropKey(StrEnum):
@@ -96,6 +163,8 @@ class GeometricPropKey(StrEnum):
     EstimatedFrom = "estimated-from"
     ReTareOn = "re-tare-on"
     Normalization = "normalization"
+    Commanded = "commanded"
+    Measured = "measured"
 
 
 class GeoPropPair:
@@ -146,11 +215,12 @@ class QuantityType(StrEnum):
     AngularVelocity = "AngularVelocity"
     LinearAcceleration = "LinearAcceleration"
     AngularAcceleration = "AngularAcceleration"
+    AccelerationEnergy = "AccelerationEnergy"
     LinearJerk = "LinearJerk"
     Force = "Force"
     Torque = "Torque"
     Mass = "Mass"
-    FreeVector = "FreeVector"
+    Vector = "Vector"
     Dimensionless = "Dimensionless"
     Duration = "Duration"
     PathParameter = "PathParameter"
@@ -193,8 +263,6 @@ class ContextQuantity(NamedNamespaceObject):
             literal_components = []
             if orientation.quat is not None:
                 literal_components.append(orientation.quat.xyzw)
-            if orientation.euler is not None and len(set(orientation.euler.axes)) != 3:
-                literal_components.append(orientation.euler.angles)
             for cosine in (orientation.direction_cosine, relative.direction_cosine if relative else None):
                 if cosine is not None:
                     literal_components += [cosine.x_axis, cosine.y_axis, cosine.z_axis]
@@ -210,6 +278,22 @@ class ContextQuantity(NamedNamespaceObject):
     def frame_owner(self) -> ContextQuantity | WorldQuantity:
         """The object whose props state this value's frames: itself, or the world quantity a
         snapshot or reference without props of its own reads."""
+        if self.props is None and isinstance(self.value, ReferenceValue):
+            # every world leaf, not the leftmost: `-a + b` over two frames states neither
+            leaves, pending = [], [op_tree(self.value.expr)]
+            while pending:
+                node = pending.pop()
+                if isinstance(node, QOpNode):
+                    pending.extend(node.operands)
+                elif isinstance(node, QuantityLeaf) and isinstance(node.quantity, WorldQuantity):
+                    leaves.append(node.quantity)
+            frames = {(geo_prop(leaf.props, "of"), geo_prop(leaf.props, "wrt")) for leaf in leaves}
+            if len(frames) > 1:
+                raise TextXSemanticError(
+                    f"'{self.name}' is an expression over world quantities in different frames "
+                    f"({', '.join(leaf.name for leaf in leaves)}) -- state its own 'of' and 'wrt'",
+                    **get_location(self),
+                )
         if self.props is None and isinstance(self.value, (SnapshotValue, ReferenceValue)):
             source = self.value.source.quantity
             if isinstance(source, WorldQuantity):
@@ -385,13 +469,6 @@ def geo_prop(props: GeometricProps | None, key: str) -> str | None:
     return str(target.uri) if target is not None else None
 
 
-def geo_prop_events(props: GeometricProps | None, key: str) -> list:
-    """The events geometric prop KEY of PROPS lists, or none."""
-    if not isinstance(props, GeometricProps):
-        return []
-    return next((pair.events for pair in props.pairs if pair.key == key), [])
-
-
 def geo_prop_value(props: GeometricProps | None, key: str) -> Any | None:
     """The structure geometric prop KEY of PROPS carries, or None."""
     if not isinstance(props, GeometricProps):
@@ -404,21 +481,27 @@ def geo_prop_value(props: GeometricProps | None, key: str) -> Any | None:
                 or pair.sensor
                 or pair.agent
                 or pair.normalization
+                or pair.events
             )
     return None
 
 
-def pose_frame_names(quantity) -> tuple[str, str, str] | None:
-    """A pose's (of, wrt, as-seen-by) frames, through a snapshot's source when it states none."""
-    props = quantity.props
-    of_frame = geo_prop(props, "of")
+def pose_frame_props(quantity) -> GeometricProps | None:
+    """The props stating a pose's frames: its own, or its snapshot's or config value's source's
+    when it states no `of`."""
     if (
-        of_frame is None
+        geo_prop_value(quantity.props, "of") is None
         and isinstance(quantity, ContextQuantity)
         and isinstance(quantity.value, (SnapshotValue, ConfigValue))
     ):
-        props = quantity.value.source.quantity.props
-        of_frame = geo_prop(props, "of")
+        return quantity.value.source.quantity.props
+    return quantity.props
+
+
+def pose_frame_names(quantity) -> tuple[str, str, str] | None:
+    """A pose's (of, wrt, as-seen-by) frames, through a snapshot's source when it states none."""
+    props = pose_frame_props(quantity)
+    of_frame = geo_prop(props, "of")
     wrt_frame = geo_prop(props, "wrt")
     if of_frame is None or wrt_frame is None:
         return None
@@ -466,8 +549,6 @@ def quantity_axis_frame(quantity: WorldQuantity) -> str | None:
 def path_pose_endpoints(quantity) -> tuple:
     """The pose endpoints whose frame relation defines a geometric path."""
     value = quantity.value
-    if not isinstance(value, PathValue):
-        return ()
     if value.lerp is not None:
         refs = (value.lerp.start, value.lerp.goal)
     elif value.arc is not None:
@@ -691,12 +772,3 @@ class ContextRef:
         self.expr = expr
         self.subspace = SubSpace(selector.subspace) if selector and selector.subspace else None
         self.axis = Axis(selector.axis) if selector and selector.axis else None
-
-    @property
-    def namespace(self) -> Namespace:
-        current = self.parent
-        while current is not None:
-            if isinstance(current, (NamedNamespaceObject, IHasNamespaceDeclare)):
-                return Namespace(str(current.namespace) + f"{current.name}/")
-            current = current.parent
-        raise AttributeError("ContextRef namespace is not resolved yet")

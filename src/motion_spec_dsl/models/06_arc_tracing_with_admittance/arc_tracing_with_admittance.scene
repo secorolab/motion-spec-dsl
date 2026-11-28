@@ -1,0 +1,33 @@
+ns ata_env = "https://secorolab.github.io/models/environments/arc-tracing-with-admittance/"
+ns ata_agn = "https://secorolab.github.io/models/agents/arc-tracing-with-admittance/"
+ns ata_scene = "https://secorolab.github.io/models/scenes/arc-tracing-with-admittance/"
+
+obj set (ns=ata_env) ws_objects {
+    object table
+}
+
+ws set (ns=ata_env) workspaces {
+    workspace table_ws,
+    workspace home_ws,
+    workspace touchdown_ws,
+    workspace arc_centre_ws,
+    workspace arc_end_ws
+}
+
+agn set (ns=ata_agn) agents {
+    agent arm1,
+    agent gripper1
+}
+
+comp (ns=ata_env) comp_table of ws <workspaces.table_ws> {
+    obj <ws_objects.table>
+    ws <workspaces.home_ws>
+    ws <workspaces.touchdown_ws>
+    ws <workspaces.arc_centre_ws>
+    ws <workspaces.arc_end_ws>
+}
+
+scene (ns=ata_scene) arc_tracing_with_admittance_scene {
+    ws comp <comp_table>
+    agn set <agents>
+}

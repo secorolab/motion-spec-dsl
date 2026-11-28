@@ -40,11 +40,10 @@ from motion_spec_dsl.classes.views import (
 from motion_spec_dsl.rdf.common import AXIS_VECTORS, alignment_id, scalar_id
 from motion_spec_dsl.rdf.emission import (
     Emission,
+    OperandKey,
     add_quantity,
-    declared_uri,
     emit_quantity_kind,
     emit_scalar_quantity,
-    owned_uri,
 )
 from motion_spec_dsl.rdf.geometry import emit_direction_coordinate, map_view, view_node
 from motion_spec_dsl.rdf.model import SCALAR_UNIT
@@ -60,7 +59,6 @@ from motion_spec_dsl.vocab import (
     GEOM_OP_EXT,
     MAP,
     MAP_EXT,
-    QUDT_QKIND,
     QUDT_SCHEMA,
 )
 
@@ -110,7 +108,7 @@ def emit_op_tree(
             operand_nodes.append(emit_expr_leaf(em, operand, owner, f"expr-{child_path}"))
             continue
         operand_out = URIRef(f"{stem}-{operand.op}-{child_path}-out")
-        em.operand_outputs[(stem, child_path)] = operand_out
+        em.operand_outputs[OperandKey(stem, child_path)] = operand_out
         emit_op_tree(em, operand, owner, stem, operand_out, child_path)
         quantity_type = infer(operand)
         em.graph.add((operand_out, RDF.type, QUDT_SCHEMA.Quantity))
@@ -144,7 +142,10 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     """
     scalar_kind = context_subspace_kind(quantity, subspace, axis)
     if scalar_kind is None:
-        return URIRef(quantity.uri)
+        raise TextXSemanticError(
+            f"'{quantity.name}' is a {quantity.type}, which has no '{subspace}' to read",
+            **get_location(quantity),
+        )
     is_pose_part = quantity.type in POSE_KINDS and subspace in POSE_PART_SUBSPACES
     part = None
     if subspace is None:
@@ -202,9 +203,9 @@ def emit_context_ref_node(
         kind = scalar_kind if scalar_kind is not None else owner.type
         return emit_scalar_quantity(
             em,
-            declared_uri(suffix, owner),
+            owner.derived_uri(suffix),
             ref.bare.value,
-            QUDT_KIND_BY_QUANTITY_TYPE.get(kind) or QUDT_QKIND[kind],
+            QUDT_KIND_BY_QUANTITY_TYPE[kind],
             DSL_UNITS[ref.bare.unit].iri,
         )
     if isinstance(ref, ContextRef) and ref.expr is not None:
@@ -212,20 +213,23 @@ def emit_context_ref_node(
         if not isinstance(tree, QOpNode):
             return emit_expr_leaf(em, tree, owner, suffix)
         inferred = infer(tree)
-        root = owned_uri(em, suffix, owner)
+        root = owner.derived_uri(suffix)
         emit_op_tree(em, tree, owner, root, root)
         em.graph.add((root, RDF.type, QUDT_SCHEMA.Quantity))
         emit_quantity_kind(em, root, QUDT_KIND_BY_QUANTITY_TYPE[inferred])
         em.graph.add((root, QUDT_SCHEMA.unit, SCALAR_UNIT.get(inferred, QUDT_UNIT.UNITLESS)))
         return root
+    # a world quantity read through a reference value's single leaf, its selector kept
     if not isinstance(ref.quantity, ContextQuantity):
-        return owned_uri(em, ref.quantity.name, owner)
+        if ref.subspace is not None or ref.axis is not None:
+            return view_node(em, ref, owner)
+        return URIRef(ref.quantity.uri)
     quantity = ref.quantity.resolved
     axis = str(ref.axis) if ref.axis is not None else None
     if ref.subspace is None and axis is not None and quantity.type not in VECTOR_COMPONENT_TYPE:
         raise TextXSemanticError(
             f"'{quantity.name}' is a {quantity.type} with no axis components -- a bare "
-            f"'.{axis}' selects one axis of a direction, free-vector, position, "
+            f"'.{axis}' selects one axis of a direction, vector, position, "
             "linear-velocity, force or torque",
             **get_location(ref),
         )
@@ -241,11 +245,22 @@ def emit_context_ref_node(
 
 
 def vector_op(em: Emission, op_type: URIRef, inputs: list, out: URIRef) -> URIRef:
-    """OUT as the result of one ALGO operator over INPUTS, a direction in the frame of the first
-    direction among them."""
-    frame = next(
+    """OUT as the result of one ALGO operator over INPUTS, a direction in the one frame the
+    directions among them are seen in.
+
+    Raises:
+        TextXSemanticError: the directions are seen in different frames, so combining their
+            coordinates would add vectors of different bases.
+    """
+    frames = {
         frame for _predicate, node in inputs if (frame := em.graph.value(node, GEOM_COORD["as-seen-by"]))
-    )
+    }
+    if len(frames) != 1:
+        raise TextXSemanticError(
+            f"the gradient terms combined into '{out}' are seen in {len(frames)} frames "
+            f"({', '.join(frames)}) -- an expression's terms are moved in one frame"
+        )
+    (frame,) = frames
     emit_direction_coordinate(em, out, frame)
     op_node = URIRef(f"{out}-op")
     em.graph.add((op_node, RDF.type, op_type))
@@ -264,7 +279,7 @@ def leaf_gradient_term(em: Emission, node: Any, part: str, name: URIRef, owner: 
     gradient = leaf_gradient(node, world_quantities)
     if gradient is None:
         return None
-    frame = owned_uri(em, gradient[0], owner)
+    frame = URIRef(gradient[0])
     quantity = node.quantity.resolved
     if not isinstance(quantity, ContextQuantity):
         if part == "moment":
@@ -281,7 +296,7 @@ def leaf_gradient_term(em: Emission, node: Any, part: str, name: URIRef, owner: 
     is_body_line = isinstance(plan, GeometricDistancePlan) and plan.op_type == BODY_LINE_DISTANCE_OP
     if part == "moment" and not is_body_line:
         return None
-    term = owned_uri(em, gradient_id if part == "gradient" else f"{gradient_id}-moment", derived.motion)
+    term = derived.motion.derived_uri(gradient_id if part == "gradient" else f"{gradient_id}-moment")
     emit_direction_coordinate(em, term, frame)
     return term
 
@@ -298,7 +313,7 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
         for operand, operand_path in zip(node.operands, operand_paths)
     ]
     values = [
-        em.operand_outputs[(stem, operand_path)]
+        em.operand_outputs[OperandKey(stem, operand_path)]
         if isinstance(operand, QOpNode)
         else emit_expr_leaf(em, operand, owner, f"expr-{operand_path}")
         for operand, operand_path in zip(node.operands, operand_paths)

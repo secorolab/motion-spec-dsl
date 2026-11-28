@@ -13,6 +13,9 @@ exec-context (ns=app) drawer-opening-exec {
 
 context (ns=app) shared {
     world {
+        gravity gravity-field {
+            as-seen-by: <world_tree.world_body.world>
+        } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee1-base {
             of:         <gripper1.g_base.g_pinch>,
             wrt:        <kinova1.base_link.base_link_origin>,
@@ -33,6 +36,21 @@ context (ns=app) shared {
             wrt:        <kinova1.base_link.base_link_origin>,
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
+        pose pose-cabinet2-base {
+            of:         <drawer_opening_graph.cabinet2.cabinet2_origin>,
+            wrt:        <kinova1.base_link.base_link_origin>,
+            as-seen-by: <kinova1.base_link.base_link_origin>
+        },
+        pose pose-cabinet2-spot-base {
+            of:         <world_tree.table.cabinet2_spot>,
+            wrt:        <kinova1.base_link.base_link_origin>,
+            as-seen-by: <kinova1.base_link.base_link_origin>
+        },
+        pose pose-drawer2-open-spot-base {
+            of:         <world_tree.table.drawer2_open_spot>,
+            wrt:        <kinova1.base_link.base_link_origin>,
+            as-seen-by: <kinova1.base_link.base_link_origin>
+        },
         joint-position gripper-pos {
             joint: <gripper1.g_left_driver_joint>
         },
@@ -48,6 +66,7 @@ context (ns=app) shared {
             as-seen-by: <kinova2.base_link.base_link_origin>
         },
         wrench press-wrench {
+            commanded,
             of:         <arm2_tree.press_pad.press_pad_origin>,
             ref-point:  <arm2_tree.press_pad.press_pad_origin>,
             as-seen-by: <kinova2.base_link.base_link_origin>
@@ -142,9 +161,64 @@ context (ns=app) shared {
     }
 }
 
+// The acceptance test's coordinator (bdd_exec_ros2) starts the run with a behaviour goal, hears
+// its boundary events, and observes the scene poses its criteria compare.
+ros (ns=app) {
+    publishers {
+        bdd-events: topic "/bdd/events" message "bdd_ros2_interfaces/msg/Event",
+        scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
+    },
+    action-servers {
+        drawer-opening-bhv: action "/bdd/drawer_opening_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
+            on-goal: produce event <fsm.E_GOAL>,
+        },
+    },
+    always {
+        publish at 50.0 Hz to <ros.publishers.scene-poses> with {
+            <ws_objects.cabinet2>: <shared.world.pose-cabinet2-base>,
+            <workspaces.cabinet2_ws>: <shared.world.pose-cabinet2-spot-base>,
+            <workspaces.drawer2_open_ws>: <shared.world.pose-drawer2-open-spot-base>,
+            <agents.arm1>: <shared.world.pose-ee1-base>,
+        },
+    }
+}
+
 tolerances {
     position:    0.01 m,
     orientation: 0.05 rad
+}
+
+guarded-motion (ns=app) wait {
+    description: "Arm 1 holds in front of cabinet 1's handle, arm 2 where it is, until a behaviour goal arrives"
+
+    context {
+        spec {
+            length park2-x = snapshot of <shared.world.pose-ee2-base>.position.x on event <fsm.E_STAGE1_ENTERED>,
+            length park2-y = snapshot of <shared.world.pose-ee2-base>.position.y on event <fsm.E_STAGE1_ENTERED>,
+            length park2-z = snapshot of <shared.world.pose-ee2-base>.position.z on event <fsm.E_STAGE1_ENTERED>
+        }
+    }
+
+    when {}
+
+    while {
+        hold1-elbow: keeping <shared.world.elbow1-angle> equal to <shared.spec.elbow-angle-target>,
+        normal-to-handle: keeping angle between <shared.spec.grasp-normal> and <shared.spec.handle-z-base> equal to <shared.spec.aligned> within <shared.spec.align-band>,
+        align-approach: keeping angle between <shared.spec.approach-axis> and <shared.spec.drawer-inward> equal to 0 rad,
+        at-pre-x: keeping projection of <shared.world.pose-ee1-base> on <shared.spec.handle1-hx> equal to <shared.spec.pre-dist> within <shared.spec.reach-band>,
+        at-handle-y: keeping projection of <shared.world.pose-ee1-base> on <shared.spec.handle1-hy> equal to <shared.spec.at-handle> within <shared.spec.reach-band>,
+        at-handle-z: keeping projection of <shared.world.pose-ee1-base> on <shared.spec.handle1-hz> equal to <shared.spec.at-handle> within <shared.spec.reach-band>,
+        preclose-gripper: keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-preclose> within <shared.spec.gripper-band>,
+
+        hold2-elbow: keeping <shared.world.elbow2-angle> equal to <shared.spec.elbow-angle-target>,
+        align2-down: keeping angle between <shared.spec.flange2-axis> and <shared.spec.down2> equal to 0 rad,
+        spin2: keeping angle between <shared.spec.flange2-x> and <shared.spec.base2-y> equal to <shared.spec.aligned> within <shared.spec.align-band>,
+        park2-x: keeping <shared.world.pose-ee2-base>.position.x equal to <spec.park2-x> within <shared.spec.hold-band>,
+        park2-y: keeping <shared.world.pose-ee2-base>.position.y equal to <spec.park2-y> within <shared.spec.hold-band>,
+        park2-z: keeping <shared.world.pose-ee2-base>.position.z equal to <spec.park2-z> within <shared.spec.hold-band>
+    }
+
+    until {}
 }
 
 guarded-motion (ns=app) stage1 {
@@ -563,18 +637,48 @@ constraint-handler (ns=app) handler-stage1 {
         arm1-solver: serial-chain {
             agent:     <agents.arm1>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (0.0, 0.0, 9.81) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         arm2-solver: serial-chain {
             agent:     <agents.arm2>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (0.0, 0.0, 9.81) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         gripper1-solver: command-forwarding {
             agent: <agents.gripper1>
         }
+    }
+}
+
+constraint-handler (ns=app) handler-wait {
+    handles: <wait>
+    runs-in: <fsm.S_WAIT>
+    controllers {
+        pid ctrl-wait-elbow1 {
+            constraint: <wait.hold1-elbow>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },
+            Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad
+        } as torque via <handler-stage1.arm1-solver>,
+        pid ctrl-wait-normal { constraint: <wait.normal-to-handle>, output-saturation: saturation { max: <shared.spec.ori-acc-limit> }, integral-saturation: saturation { max: <shared.spec.ori-integral-limit> }, Kp: 150, Ki: 15, Kd: 45, decay: 0 } via <handler-stage1.arm1-solver>,
+        pid ctrl-wait-align { constraint: <wait.align-approach>, output-saturation: saturation { max: <shared.spec.ori-acc-limit> }, integral-saturation: saturation { max: <shared.spec.ori-integral-limit> }, Kp: 150, Ki: 15, Kd: 45, decay: 0 } via <handler-stage1.arm1-solver>,
+        pid ctrl-wait-x { constraint: <wait.at-pre-x>, Kp: 80, Ki: 10, Kd: 24, decay: 0 } via <handler-stage1.arm1-solver>,
+        pid ctrl-wait-y { constraint: <wait.at-handle-y>, Kp: 80, Ki: 10, Kd: 24, decay: 0 } via <handler-stage1.arm1-solver>,
+        pid ctrl-wait-z { constraint: <wait.at-handle-z>, Kp: 80, Ki: 10, Kd: 24, decay: 0 } via <handler-stage1.arm1-solver>,
+        feed-forward ctrl-wait-gripper { constraint: <wait.preclose-gripper> } via <handler-stage1.gripper1-solver>,
+
+        pid ctrl-wait-elbow2 {
+            constraint: <wait.hold2-elbow>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },
+            Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad
+        } as torque via <handler-stage1.arm2-solver>,
+        pid ctrl-wait-align2 { constraint: <wait.align2-down>, output-saturation: saturation { max: <shared.spec.ori-acc-limit> }, integral-saturation: saturation { max: <shared.spec.ori-integral-limit> }, Kp: 150, Ki: 15, Kd: 45, decay: 0 } via <handler-stage1.arm2-solver>,
+        pid ctrl-wait-spin2 { constraint: <wait.spin2>, output-saturation: saturation { max: <shared.spec.ori-acc-limit> }, integral-saturation: saturation { max: <shared.spec.ori-integral-limit> }, Kp: 150, Ki: 15, Kd: 45, decay: 0 } via <handler-stage1.arm2-solver>,
+        pid ctrl-wait-x2 { constraint: <wait.park2-x>, Kp: 80, Ki: 0, Kd: 24, decay: 0 } via <handler-stage1.arm2-solver>,
+        pid ctrl-wait-y2 { constraint: <wait.park2-y>, integral-saturation: saturation { max: <shared.spec.pos-integral-limit> }, Kp: 80, Ki: 40, Kd: 24, decay: 0 } via <handler-stage1.arm2-solver>,
+        pid ctrl-wait-z2 { constraint: <wait.park2-z>, integral-saturation: saturation { max: <shared.spec.pos-integral-limit> }, Kp: 80, Ki: 40, Kd: 24, decay: 0 } via <handler-stage1.arm2-solver>
+    }
+    solvers {
+        <handler-stage1.arm1-solver>,
+        <handler-stage1.arm2-solver>,
+        <handler-stage1.gripper1-solver>
     }
 }
 
@@ -816,7 +920,10 @@ constraint-handler (ns=app) handler-approach2 {
     runs-in: <fsm.S_APPROACH2>
     monitors {
         mon-at-handle2: monitor <approach2.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_AT_HANDLE2> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_AT_HANDLE2>,
+                publish: events { <fsm.E_AT_HANDLE2> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -853,7 +960,10 @@ constraint-handler (ns=app) handler-grasp2 {
     runs-in: <fsm.S_GRASP2>
     monitors {
         mon-grasped2: monitor <grasp2.grasped> {
-            satisfied for 0.5 s { trigger: event <fsm.E_GRASPED2> }
+            satisfied for 0.5 s {
+                trigger: event <fsm.E_GRASPED2>,
+                publish: events { <fsm.E_GRASPED2> } to <ros.publishers.bdd-events>
+            }
         },
         mon-missed2: monitor <grasp2.missed> {
             satisfied for 0.2 s { trigger: event <fsm.E_GRASP_MISSED2> }
@@ -893,7 +1003,11 @@ constraint-handler (ns=app) handler-pull2 {
     runs-in: <fsm.S_PULL2>
     monitors {
         mon-opened2: monitor <pull2.opened> {
-            satisfied { trigger: event <fsm.E_OPENED2> }
+            satisfied {
+                trigger: event <fsm.E_OPENED2>,
+                publish: events { <fsm.E_OPENED2> } to <ros.publishers.bdd-events>,
+                result: succeeded <ros.action-servers.drawer-opening-bhv> { result.trinary.value: TRUE }
+            }
         },
         mon-overtravel2: monitor <pull2.overtravel> {
             satisfied { trigger: event <fsm.E_OVERTRAVEL2> }
@@ -939,7 +1053,10 @@ constraint-handler (ns=app) handler-release {
     runs-in: <fsm.S_RELEASE>
     monitors {
         mon-released: monitor <release.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_RELEASED> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_RELEASED>,
+                result: succeeded <ros.action-servers.drawer-opening-bhv> { result.trinary.value: FALSE }
+            }
         }
     }
     controllers {

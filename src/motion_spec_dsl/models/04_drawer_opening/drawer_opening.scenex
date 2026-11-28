@@ -86,11 +86,28 @@ ktree (ns=dro_mjc) world_tree {
                 orientation: euler { axes: xyz extrinsic angles: (0, 0, 0) unit: deg }
             }
         }
+        // The base is 0.093 m across, so its centre stays 0.05 m inside the table's 0.6 m edge.
         frame kinova2_mount {
             pose arm2_on_table {
                 wrt: <table.table_top>
-                xyz: (0.58, 0.60, 0.0) m
+                xyz: (0.58, 0.55, 0.0) m
                 orientation: euler { axes: xyz extrinsic angles: (0, 0, -90) unit: deg }
+            }
+        }
+        // Where cabinet 2 stands, and where its drawer's handle is once pulled open: the spots the
+        // acceptance criteria hold the cabinet and the gripper to.
+        frame cabinet2_spot {
+            pose cabinet2_spot_in_table_top {
+                wrt: <table.table_top>
+                xyz: (0.58, 0.0, 0.0) m
+                orientation: euler { axes: xyz extrinsic angles: (0, 0, 180) unit: deg }
+            }
+        }
+        frame drawer2_open_spot {
+            pose drawer2_open_spot_in_table_top {
+                wrt: <table.table_top>
+                xyz: (0.43871, 0.0, 0.154503) m
+                orientation: euler { axes: xyz extrinsic angles: (-90, 0, 180) unit: deg }
             }
         }
         frame close_cam_mount {
@@ -215,6 +232,7 @@ scene inst (ns=dro_mjc) drawer_opening_scene_mjc {
         model ft1-mjc as mjcf {
             sys path = '../common/ft_mount.xml'
             map tree <ft_tree> to "wrist_ft_body"
+            map sensor <wrist_ft> force to "wrist_ft_force", torque to "wrist_ft_torque"
         }
 
         force-torque wrist_ft {

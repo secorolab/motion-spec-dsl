@@ -13,6 +13,9 @@ exec-context (ns=app) dual-arm-handover-exec {
 
 context (ns=app) shared {
     world {
+        gravity gravity-field {
+            as-seen-by: <world_tree.world_body.world>
+        } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee1-base {
             of:         <gripper1.g_base.g_pinch>,
             wrt:        <kinova1.base_link.base_link_origin>,
@@ -56,6 +59,21 @@ context (ns=app) shared {
         joint-position elbow2-angle {
             joint: <kinova2.joint_3>,
             normalization: (-pi, pi) rad
+        },
+        pose pose-pick-spot-base {
+            of:         <world_tree.table.pick_spot>,
+            wrt:        <kinova1.base_link.base_link_origin>,
+            as-seen-by: <kinova1.base_link.base_link_origin>
+        },
+        pose pose-meet-spot-base {
+            of:         <world_tree.table.meet_spot>,
+            wrt:        <kinova1.base_link.base_link_origin>,
+            as-seen-by: <kinova1.base_link.base_link_origin>
+        },
+        pose pose-place-spot-base2 {
+            of:         <world_tree.table.place_spot>,
+            wrt:        <kinova2.base_link.base_link_origin>,
+            as-seen-by: <kinova2.base_link.base_link_origin>
         }
     },
     spec {
@@ -116,10 +134,64 @@ context (ns=app) shared {
     }
 }
 
+// The acceptance test's coordinator (bdd_exec_ros2) starts the run with a behaviour goal, hears
+// its boundary events, and observes the scene poses its criteria compare.
+ros (ns=app) {
+    publishers {
+        bdd-events: topic "/bdd/events" message "bdd_ros2_interfaces/msg/Event",
+        scene-poses-arm1: topic "/sim/ground_truth/arm1/recognized_objects" message "vision_msgs/msg/Detection3DArray",
+        scene-poses-arm2: topic "/sim/ground_truth/arm2/recognized_objects" message "vision_msgs/msg/Detection3DArray",
+    },
+    action-servers {
+        handover-bhv: action "/bdd/handover_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
+            on-goal: produce event <fsm.E_GOAL>,
+        },
+    },
+    always {
+        publish at 50.0 Hz to <ros.publishers.scene-poses-arm1> with {
+            <objects.cube>: <shared.world.pose-cube1-base>,
+            <workspaces.pick_ws>: <shared.world.pose-pick-spot-base>,
+            <workspaces.meet_ws>: <shared.world.pose-meet-spot-base>,
+            <agents.arm1>: <shared.world.pose-ee1-base>,
+        },
+        publish at 50.0 Hz to <ros.publishers.scene-poses-arm2> with {
+            <objects.cube>: <shared.world.pose-cube2-base>,
+            <workspaces.place_ws>: <shared.world.pose-place-spot-base2>,
+            <agents.arm2>: <shared.world.pose-ee2-base>,
+        },
+    }
+}
+
 tolerances {
     linear-velocity:  0.01 m/s,
     position:         0.01 m,
     orientation:      0.01 rad
+}
+
+guarded-motion (ns=app) wait {
+    description: "Hold both TCPs at their startup home poses with the grippers open until a behaviour goal arrives"
+
+    context {
+        spec {
+            pose home1-pose = snapshot of <shared.world.pose-ee1-base> on event <fsm.E_HOME_ENTERED>,
+            pose home2-pose = snapshot of <shared.world.pose-ee2-base> on event <fsm.E_HOME_ENTERED>
+        }
+    }
+
+    when {}
+
+    while {
+        hold1-position:    keeping <shared.world.pose-ee1-base>.position    equal to <spec.home1-pose>.position within <shared.spec.satisfied-band>,
+        hold1-orientation: keeping <shared.world.pose-ee1-base>.orientation equal to <spec.home1-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        hold2-position:    keeping <shared.world.pose-ee2-base>.position    equal to <spec.home2-pose>.position within <shared.spec.satisfied-band>,
+        hold2-orientation: keeping <shared.world.pose-ee2-base>.orientation equal to <spec.home2-pose>.orientation within <shared.spec.satisfied-band-rot>,
+        hold1-elbow:       keeping <shared.world.elbow1-angle> equal to <shared.spec.elbow-angle-target>,
+        hold2-elbow:       keeping <shared.world.elbow2-angle> equal to <shared.spec.elbow-angle-target>,
+        open1-gripper:     keeping <shared.world.gripper1-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>,
+        open2-gripper:     keeping <shared.world.gripper2-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
+    }
+
+    until {}
 }
 
 guarded-motion (ns=app) home {
@@ -167,9 +239,13 @@ guarded-motion (ns=app) pick-above {
             pose start1-pose     = snapshot of <shared.world.pose-ee1-base> on event <fsm.E_PICK_ABOVE_ENTERED>,
             length start1-cube-x = snapshot of <shared.world.pose-cube1-base>.position.x on event <fsm.E_PICK_ABOVE_ENTERED>,
             length start1-cube-y = snapshot of <shared.world.pose-cube1-base>.position.y on event <fsm.E_PICK_ABOVE_ENTERED>,
-            pose goal1-pose = {
+            pose goal1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<spec.start1-cube-x>, <spec.start1-cube-y>, <shared.spec.above-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.half-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.half-turn>) rad }
             },
             path approach1-path = lerp { start: <spec.start1-pose>, goal: <spec.goal1-pose> },
             pose hold2-pose = snapshot of <shared.world.pose-ee2-base> on event <fsm.E_PICK_ABOVE_ENTERED>
@@ -208,9 +284,13 @@ guarded-motion (ns=app) pick {
             },
             length grasp1-x = snapshot of <shared.world.pose-cube1-base>.position.x on event <fsm.E_PICK_ENTERED>,
             length grasp1-y = snapshot of <shared.world.pose-cube1-base>.position.y on event <fsm.E_PICK_ENTERED>,
-            pose grasp1-ori-pose = {
+            pose grasp1-ori-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.half-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.half-turn>) rad }
             },
             pose hold2-pose = snapshot of <shared.world.pose-ee2-base> on event <fsm.E_PICK_ENTERED>
         }
@@ -268,9 +348,13 @@ guarded-motion (ns=app) lift {
         spec {
             length lift1-start-x = snapshot of <shared.world.pose-ee1-base>.position.x on event <fsm.E_LIFT_ENTERED>,
             length lift1-start-y = snapshot of <shared.world.pose-ee1-base>.position.y on event <fsm.E_LIFT_ENTERED>,
-            pose grasp1-ori-pose = {
+            pose grasp1-ori-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.half-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.half-turn>) rad }
             },
             pose hold2-pose = snapshot of <shared.world.pose-ee2-base> on event <fsm.E_LIFT_ENTERED>
         }
@@ -321,13 +405,21 @@ guarded-motion (ns=app) present {
                 max-jerk: 4.0 m/s^3,
                 shape: s-curve
             },
-            pose present1-pose = {
+            pose present1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.present-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
-            pose premeet2-pose = {
+            pose premeet2-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.premeet-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             }
         }
     }
@@ -361,13 +453,21 @@ guarded-motion (ns=app) meet {
 
     context {
         spec {
-            pose present1-pose = {
+            pose present1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.present-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
-            pose meet2-ori-pose = {
+            pose meet2-ori-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             }
         }
     }
@@ -398,13 +498,21 @@ guarded-motion (ns=app) grasp2 {
 
     context {
         spec {
-            pose present1-pose = {
+            pose present1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.present-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
-            pose meet2-ori-pose = {
+            pose meet2-ori-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             }
         }
     }
@@ -436,13 +544,21 @@ guarded-motion (ns=app) release1 {
 
     context {
         spec {
-            pose present1-pose = {
+            pose present1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.present-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
-            pose meet2-ori-pose = {
+            pose meet2-ori-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.quarter-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             }
         }
     }
@@ -482,9 +598,13 @@ guarded-motion (ns=app) turn2 {
                 max-jerk: 4.0 m/s^3,
                 shape: s-curve
             },
-            pose retreat1-pose = {
+            pose retreat1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.retreat1-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             velocity-profile draw2-x-profile = profile {
                 max-velocity: 0.15 m/s,
@@ -493,9 +613,13 @@ guarded-motion (ns=app) turn2 {
                 max-jerk: 4.0 m/s^3,
                 shape: s-curve
             },
-            pose place2-ori-pose = {
+            pose place2-ori-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             }
         }
     }
@@ -550,13 +674,21 @@ guarded-motion (ns=app) transport {
                 max-jerk: 4.0 m/s^3,
                 shape: s-curve
             },
-            pose retreat1-pose = {
+            pose retreat1-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.retreat1-x>, <shared.spec.present-y>, <shared.spec.present-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
-            pose place2-above-pose = {
+            pose place2-above-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (<shared.spec.place-x>, <shared.spec.place-y>, <shared.spec.place-above-z>) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             }
         }
     }
@@ -590,13 +722,21 @@ guarded-motion (ns=app) place {
 
     context {
         spec {
-            pose place2-ori-pose = {
+            pose place2-ori-pose {
+                of:         <gripper2.g_base.g_pinch>,
+                wrt:        <kinova2.base_link.base_link_origin>,
+                as-seen-by: <kinova2.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) }
+                orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             },
-            pose rest1-ori-pose = {
+            pose rest1-ori-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             }
         }
     }
@@ -627,9 +767,13 @@ guarded-motion (ns=app) release2 {
 
     context {
         spec {
-            pose rest1-ori-pose = {
+            pose rest1-ori-pose {
+                of:         <gripper1.g_base.g_pinch>,
+                wrt:        <kinova1.base_link.base_link_origin>,
+                as-seen-by: <kinova1.base_link.base_link_origin>
+            } = {
                 position: (0.0, 0.0, 0.0) m,
-                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) }
+                orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             pose hold2-pose = snapshot of <shared.world.pose-ee2-base> on event <fsm.E_RELEASE2_ENTERED>
         }
@@ -684,14 +828,12 @@ constraint-handler (ns=app) handler-home {
         arm1-solver: serial-chain {
             agent:     <agents.arm1>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (0.0, 0.0, 9.81) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         arm2-solver: serial-chain {
             agent:     <agents.arm2>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (0.0, 0.0, 9.81) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         gripper1-solver: command-forwarding {
             agent: <agents.gripper1>
@@ -702,12 +844,42 @@ constraint-handler (ns=app) handler-home {
     }
 }
 
+constraint-handler (ns=app) handler-wait {
+    handles: <wait>
+    runs-in: <fsm.S_WAIT>
+    controllers {
+        pid ctrl-wait-hold1-position    { constraint: <wait.hold1-position>,    Kp: 200, Ki: 100, Kd: 40, decay: 0 } via <handler-home.arm1-solver>,
+        pid ctrl-wait-hold1-orientation { constraint: <wait.hold1-orientation>, Kp: 120, Ki: 50,  Kd: 80, decay: 0 } via <handler-home.arm1-solver>,
+        pid ctrl-wait-hold2-position    { constraint: <wait.hold2-position>,    Kp: 200, Ki: 100, Kd: 40, decay: 0 } via <handler-home.arm2-solver>,
+        pid ctrl-wait-hold2-orientation { constraint: <wait.hold2-orientation>, Kp: 120, Ki: 50,  Kd: 80, decay: 0 } via <handler-home.arm2-solver>,
+        pid ctrl-wait-hold1-elbow {
+            constraint: <wait.hold1-elbow>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },
+            Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad
+        } as torque via <handler-home.arm1-solver>,
+        pid ctrl-wait-hold2-elbow {
+            constraint: <wait.hold2-elbow>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },
+            Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad
+        } as torque via <handler-home.arm2-solver>,
+        feed-forward ctrl-wait-open1-gripper { constraint: <wait.open1-gripper> } via <handler-home.gripper1-solver>,
+        feed-forward ctrl-wait-open2-gripper { constraint: <wait.open2-gripper> } via <handler-home.gripper2-solver>
+    }
+    solvers {
+        <handler-home.arm1-solver>,
+        <handler-home.arm2-solver>,
+        <handler-home.gripper1-solver>,
+        <handler-home.gripper2-solver>
+    }
+}
+
 constraint-handler (ns=app) handler-pick-above {
     handles: <pick-above>
     runs-in: <fsm.S_PICK_ABOVE>
     monitors {
         mon-pick-above-done: monitor <pick-above.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_PICK_READY> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_PICK_READY>,
+                publish: events { <fsm.E_PICK_READY> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -766,7 +938,10 @@ constraint-handler (ns=app) handler-grasp1 {
     runs-in: <fsm.S_GRASP1>
     monitors {
         mon-grasp1-done: monitor <grasp1.until> {
-            satisfied for 0.2 s { trigger: event <fsm.E_LIFT_READY> }
+            satisfied for 0.2 s {
+                trigger: event <fsm.E_LIFT_READY>,
+                publish: events { <fsm.E_LIFT_READY> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -862,7 +1037,10 @@ constraint-handler (ns=app) handler-meet {
     runs-in: <fsm.S_MEET>
     monitors {
         mon-meet-done: monitor <meet.until> {
-            satisfied for 0.2 s { trigger: event <fsm.E_GRASP2_READY> }
+            satisfied for 0.2 s {
+                trigger: event <fsm.E_GRASP2_READY>,
+                publish: events { <fsm.E_GRASP2_READY> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -896,7 +1074,10 @@ constraint-handler (ns=app) handler-grasp2 {
     runs-in: <fsm.S_GRASP2>
     monitors {
         mon-grasp2-done: monitor <grasp2.until> {
-            satisfied for 0.2 s { trigger: event <fsm.E_RELEASE1_READY> }
+            satisfied for 0.2 s {
+                trigger: event <fsm.E_RELEASE1_READY>,
+                publish: events { <fsm.E_RELEASE1_READY> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -932,7 +1113,10 @@ constraint-handler (ns=app) handler-release1 {
     runs-in: <fsm.S_RELEASE1>
     monitors {
         mon-release1-done: monitor <release1.until> {
-            satisfied for 0.2 s { trigger: event <fsm.E_TURN2_READY> }
+            satisfied for 0.2 s {
+                trigger: event <fsm.E_TURN2_READY>,
+                publish: events { <fsm.E_TURN2_READY> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -1041,7 +1225,10 @@ constraint-handler (ns=app) handler-place {
     runs-in: <fsm.S_PLACE>
     monitors {
         mon-place-done: monitor <place.until> {
-            satisfied for 0.2 s { trigger: event <fsm.E_RELEASE2_READY> }
+            satisfied for 0.2 s {
+                trigger: event <fsm.E_RELEASE2_READY>,
+                publish: events { <fsm.E_RELEASE2_READY> } to <ros.publishers.bdd-events>
+            }
         }
     }
     controllers {
@@ -1075,7 +1262,11 @@ constraint-handler (ns=app) handler-release2 {
     runs-in: <fsm.S_RELEASE2>
     monitors {
         mon-release2-done: monitor <release2.until> {
-            satisfied for 0.3 s { trigger: event <fsm.E_DONE_READY> }
+            satisfied for 0.3 s {
+                trigger: event <fsm.E_DONE_READY>,
+                publish: events { <fsm.E_DONE_READY> } to <ros.publishers.bdd-events>,
+                result: succeeded <ros.action-servers.handover-bhv> { result.trinary.value: TRUE }
+            }
         }
     }
     controllers {

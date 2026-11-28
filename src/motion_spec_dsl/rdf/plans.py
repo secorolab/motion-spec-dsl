@@ -37,6 +37,7 @@ from motion_spec_dsl.classes.context import (
     Measure,
     QuantityType,
     WorldQuantity,
+    WorldQuantityType,
     geo_prop,
     geometric_operand_kind,
     literal_xyz,
@@ -48,15 +49,10 @@ from motion_spec_dsl.classes.views import (
     binary_view_carrier,
     constraint_carrier,
     derived_view_constraint,
-    distance_operand,
-    existing_world_pose,
 )
 from motion_spec_dsl.rdf.emission import (
     Emission,
-    declared_uri,
-    owned_uri,
 )
-from motion_spec_dsl.rdf.geometry import frame_origin
 from motion_spec_dsl.vocab import (
     GEOM_COORD,
     GEOM_ENT,
@@ -180,13 +176,16 @@ def distance_plan(em: Emission, spec: ConstraintSpecification, world_quantities)
     """A `distance between` relation's pose endpoints, their origin Points, and its motion-qualified carrier."""
     if spec in em.view_plans:
         return em.view_plans[spec]
-    start = distance_operand(spec.view.binary.left, world_quantities)
-    end = distance_operand(spec.view.binary.right, world_quantities)
+    # a world pose, or a context pose such as a snapshot, compared by value
+    start, end = (
+        ref.resolved if isinstance(ref.resolved, WorldQuantity) else ref
+        for ref in (spec.view.binary.left, spec.view.binary.right)
+    )
     start_frame = stated_pose_frames(start)[0]
     end_frame = stated_pose_frames(end)[0]
     target = binary_view_carrier(spec, world_quantities)
-    relation_a = str(frame_origin(em, owned_uri(em, start_frame, start)))
-    relation_b = str(frame_origin(em, owned_uri(em, end_frame, end)))
+    relation_a = str(em.scene_frames[str(start_frame)].origin_uri)
+    relation_b = str(em.scene_frames[str(end_frame)].origin_uri)
     plan = DistancePlan(start, end, target, relation_a, relation_b)
     em.view_plans[spec] = plan
     return plan
@@ -324,28 +323,28 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
                 "line-line operator reads both lines in it",
                 **get_location(direction_a),
             )
-        origin_a = existing_world_pose(world_quantities, str(line_a.of.uri), frame)
-        origin_b = existing_world_pose(world_quantities, str(primitive.of.uri), frame)
+        origin_a = world_quantities.between(WorldQuantityType.Pose, str(line_a.of.uri), frame)
+        origin_b = world_quantities.between(WorldQuantityType.Pose, str(primitive.of.uri), frame)
         if origin_a is None or origin_b is None:
             raise TextXSemanticError(
                 f"'{spec.name}' relates lines of '{line_a.of.name}' and '{primitive.of.name}' -- a "
                 f"world pose of each wrt '{frame}' must be declared, the operator differences them",
                 **get_location(spec),
             )
-        pose_diff = owned_uri(em, f"{stem}-pose-diff", motion)
-        diff_op = owned_uri(em, f"compute-{stem}-pose-diff", motion)
+        pose_diff = motion.derived_uri(f"{stem}-pose-diff")
+        diff_op = motion.derived_uri(f"compute-{stem}-pose-diff")
         em.graph.add((diff_op, RDF.type, GEOM_OP_EXT.PoseDiffEvaluator))
         em.graph.add((diff_op, GEOM_OP.in1, URIRef(origin_a.uri)))
         em.graph.add((diff_op, GEOM_OP.in2, URIRef(origin_b.uri)))
         em.graph.add((diff_op, GEOM_OP.out, pose_diff))
-        point_node = declared_uri(f"point-{stem}-origin", motion)
+        point_node = motion.derived_uri(f"point-{stem}-origin")
         em.graph.add((point_node, RDF.type, GEOM_ENT.Point))
         em.graph.add((pose_diff, RDF.type, GEOM_COORD.PoseDifferenceCoordinate))
         em.graph.add((pose_diff, RDF.type, GEOM_COORD.VectorXYZ))
         em.graph.add((pose_diff, QUDT_SCHEMA.hasQuantityKind, QUDT_QKIND.PlaneAngle))
         em.graph.add((pose_diff, QUDT_SCHEMA.hasQuantityKind, URI_QUDT_QK_LENGTH))
         em.graph.add((pose_diff, GEOM_REL["reference-point"], point_node))
-        em.graph.add((pose_diff, GEOM_COORD["as-seen-by"], owned_uri(em, frame, motion)))
+        em.graph.add((pose_diff, GEOM_COORD["as-seen-by"], URIRef(frame)))
         em.graph.add((pose_diff, QUDT_SCHEMA.unit, QUDT_UNIT.M))
         em.graph.add((pose_diff, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
         plan = GeometricDistancePlan(
@@ -363,7 +362,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         )
         em.view_plans[spec] = plan
         return plan
-    point = distance_operand(a_ref, world_quantities)
+    point = a_ref.resolved if isinstance(a_ref.resolved, WorldQuantity) else a_ref
     point_of, point_wrt, _ = stated_pose_frames(point)
     primitive_seen_by = geo_prop(primitive_direction.props, "as-seen-by")
     if primitive_seen_by != point_wrt:
@@ -375,14 +374,9 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         )
     primitive_frame = str(primitive.of.uri)
     is_body_line = op_type == "PointLineToLinearDistance" and primitive_frame == point_wrt
-    origin = point if is_body_line else existing_world_pose(world_quantities, primitive_frame, point_wrt)
-    if origin is None:
-        raise TextXSemanticError(
-            f"'{spec.name}' measures from '{primitive.name}' -- no world pose of "
-            f"'{primitive_frame}' wrt '{point_wrt}' is declared, and the operator reads it at runtime",
-            **get_location(spec),
-        )
+    # a missing origin pose is rejected by the carrier
     target = binary_view_carrier(spec, world_quantities)
+    origin = point if is_body_line else world_quantities.between(WorldQuantityType.Pose, primitive_frame, point_wrt)
     plan = GeometricDistancePlan(
         op_type="PointBodyLineToLinearDistance" if is_body_line else op_type,
         in1=str(point.uri),
@@ -391,7 +385,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         pose=None,
         diff_in1=None,
         diff_in2=None,
-        relation_a=str(frame_origin(em, owned_uri(em, point_of, motion))),
+        relation_a=str(em.scene_frames[str(point_of)].origin_uri),
         relation_b=str(primitive.uri),
         gradient_frame=point_wrt,
         target=target,

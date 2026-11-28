@@ -16,6 +16,9 @@ exec-context (ns=app) real-arm-pose-hold-exec {
 
 context (ns=app) shared {
     world {
+        gravity gravity-field {
+            as-seen-by: <world_tree.world_body.world>
+        } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee-base {
             of:         <gripper.g_base.g_pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
@@ -31,6 +34,7 @@ context (ns=app) shared {
         },
         // Recorded only: what the arm was pushed with while holding.
         wrench ext-force {
+            measured,
             ref-point:  <ft_tree.wrist_ft_body.wrist_ft_site>,
             as-seen-by: <kinova.base_link.base_link_origin>,
             ft-sensor:  <wrist_ft>,
@@ -112,8 +116,7 @@ constraint-handler (ns=app) handler-hold-close {
         arm-solver: serial-chain {
             agent:     <agents.arm1>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (0.0, 0.0, 9.81) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         gripper-solver: command-forwarding {
             agent: <agents.gripper1>

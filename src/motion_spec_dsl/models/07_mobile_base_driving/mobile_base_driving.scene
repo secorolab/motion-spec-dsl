@@ -1,11 +1,22 @@
+ns mbd_env = "https://secorolab.github.io/models/environments/mobile-base-driving/"
 ns mbd_agn = "https://secorolab.github.io/models/agents/mobile-base-driving/"
 ns mbd_scene = "https://secorolab.github.io/models/scenes/mobile-base-driving/"
+
+ws set (ns=mbd_env) workspaces {
+    workspace floor_ws,
+    workspace start_ws
+}
 
 agn set (ns=mbd_agn) agents {
     agent eddie
 }
 
-// The platform drives over open floor, so the scene holds no workspace and no object.
+// The platform drives over open floor: the spot it starts on.
+comp (ns=mbd_env) comp_floor of ws <workspaces.floor_ws> {
+    ws <workspaces.start_ws>
+}
+
 scene (ns=mbd_scene) mobile_base_driving_scene {
+    ws comp <comp_floor>
     agn set <agents>
 }

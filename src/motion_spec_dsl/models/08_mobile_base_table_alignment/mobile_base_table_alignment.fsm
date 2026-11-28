@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/mobile-base-table-alignment/fsm/"
 
 evt loop (ns=fsm) mobile_base_table_alignment_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_ALIGN_ENTERED,
     evt E_ALIGNED,
     evt E_CONTACT_LOST
@@ -9,18 +10,24 @@ evt loop (ns=fsm) mobile_base_table_alignment_events {
 
 fsm (ns=fsm) mobile_base_table_alignment_fsm {
     description: "Square the robot to the table it is holding, then stop."
-    states { S_START, S_ALIGN, S_DONE }
+    states { S_START, S_WAIT, S_ALIGN, S_DONE }
     evt loop: <mobile_base_table_alignment_events>
     start: <S_START>
     end: <S_DONE>
     transitions {
-        T_START_ALIGN { from: <S_START>, to: <S_ALIGN> },
+        T_START_WAIT  { from: <S_START>, to: <S_WAIT> },
+        T_WAIT_ALIGN  { from: <S_WAIT>,  to: <S_ALIGN> },
         T_ALIGN_DONE  { from: <S_ALIGN>, to: <S_DONE> }
     }
     reactions {
-        R_START {
+        R_STEP_START {
             when: <mobile_base_table_alignment_events.E_STEP>,
-            do:   <T_START_ALIGN>,
+            do:   <T_START_WAIT>,
+            fires { <mobile_base_table_alignment_events.E_ALIGN_ENTERED> }
+        },
+        R_GOAL {
+            when: <mobile_base_table_alignment_events.E_GOAL>,
+            do:   <T_WAIT_ALIGN>,
             fires { <mobile_base_table_alignment_events.E_ALIGN_ENTERED> }
         },
         R_ALIGNED { when: <mobile_base_table_alignment_events.E_ALIGNED>, do: <T_ALIGN_DONE> },

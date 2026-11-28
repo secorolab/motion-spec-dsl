@@ -10,6 +10,8 @@ from typing import Any
 from rdflib.graph import Graph
 from rdflib.namespace import RDF, XSD
 from rdflib.term import Literal, URIRef
+from textx import get_location
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.constraint_handler import (
     motion_context_quantities,
@@ -17,18 +19,25 @@ from motion_spec_dsl.classes.constraint_handler import (
     resolved_constraint_items,
     scoped_contexts,
 )
-from motion_spec_dsl.classes.context import QuantityType
-from motion_spec_dsl.classes.motion_spec import ContextSpec, ExecutionContext, GuardedMotion, Model
+from motion_spec_dsl.classes.context import QuantityType, WorldGravity
+from motion_spec_dsl.classes.motion_spec import ContextSpec, ExecutionContext, Model
 from motion_spec_dsl.classes.ros import Ros
-from motion_spec_dsl.rdf.common import scalar_id
-from motion_spec_dsl.rdf.constraints import emit_constraints, emit_detect_acts, emit_guarded_motion
-from motion_spec_dsl.rdf.emission import Emission, add_quantity, owned_uri
+from motion_spec_dsl.classes.units import DSL_UNITS
+from motion_spec_dsl.classes.views import constraint_kind
+from motion_spec_dsl.rdf.constraints import (
+    emit_constraints,
+    emit_detect_acts,
+    emit_guarded_motion,
+    world_constraint_node,
+)
+from motion_spec_dsl.rdf.emission import Emission, add_quantity
 from motion_spec_dsl.rdf.execution import (
     emit_execution_context,
     emit_ros_action_server,
     emit_ros_standing_publisher,
     emit_ros_subscription,
 )
+from motion_spec_dsl.rdf.geometry import emit_coord_selections
 from motion_spec_dsl.rdf.handlers import emit_constraint_handler
 from motion_spec_dsl.rdf.plans import derived_scalar_quantity, derived_scalar_spec
 from motion_spec_dsl.rdf.quantities import (
@@ -38,7 +47,7 @@ from motion_spec_dsl.rdf.quantities import (
 )
 from motion_spec_dsl.rdf.solvers import emit_solvers
 from motion_spec_dsl.rdf.views import emit_map_operations, emit_path_following, emit_scalar_views
-from motion_spec_dsl.vocab import ALGO_EXT, QUDT_SCHEMA
+from motion_spec_dsl.vocab import ALGO_EXT, GEOM_COORD, QUDT_QKIND, QUDT_SCHEMA, RBDYN_COORD
 
 
 def emit_execution_spec(em: Emission, spec: ExecutionContext) -> list[tuple[str, Any]]:
@@ -52,8 +61,23 @@ def emit_execution_spec(em: Emission, spec: ExecutionContext) -> list[tuple[str,
 
 
 def emit_context_spec(em: Emission, spec: ContextSpec) -> list[tuple[str, Any]]:
-    """A context block's members; binds its namespace."""
+    """A context block's members and the gravitational field its world states; binds its namespace."""
     emit_context_members(em, URIRef(spec.uri), spec)
+    for gravity in (
+        item
+        for ctx in spec.context
+        if ctx.name == "world"
+        for item in ctx.declaration
+        if isinstance(item, WorldGravity)
+    ):
+        node = URIRef(gravity.uri)
+        add_quantity(em, node, QuantityType.LinearAcceleration, QUDT_QKIND.AccelerationOfGravity)
+        em.graph.add((node, RDF.type, GEOM_COORD.VectorXYZ))
+        em.graph.add((node, RDF.type, RBDYN_COORD.UniformGravitationalFieldCoordinate))
+        for label, element in zip(("x", "y", "z"), gravity.coords.values):
+            em.graph.add((node, GEOM_COORD[label], Literal(float(element.value), datatype=XSD.double)))
+        em.graph.set((node, QUDT_SCHEMA.unit, DSL_UNITS[gravity.unit].iri))
+        em.graph.add((node, RBDYN_COORD["as-seen-by"], URIRef(str(gravity.as_seen_by.uri))))
     return [(spec.ns_prefix, spec.ns.uri)]
 
 
@@ -76,17 +100,6 @@ SPEC_EMITTERS = {
 }
 
 
-def shared_constraint_specs(em: Emission) -> set[Any]:
-    """The constraints that more than one handled motion assembles."""
-    motions_by_spec: dict[Any, set[str]] = {}
-    for handler in em.handlers:
-        if not isinstance(handler.motion, GuardedMotion):
-            continue
-        for spec in resolved_constraint_items(handler.motion):
-            motions_by_spec.setdefault(spec, set()).add(str(handler.motion.uri))
-    return {spec for spec, motions in motions_by_spec.items() if len(motions) > 1}
-
-
 def create_motion_spec_model_graph(model: Model, graph: Graph) -> Graph:
     """Fill GRAPH with MODEL's handlers, motions and deployment, binding the namespaces they use."""
     em = Emission(model, graph)
@@ -99,21 +112,21 @@ def create_motion_spec_model_graph(model: Model, graph: Graph) -> Graph:
                 continue
             for prefix, uri in emit_spec(em, spec):
                 graph.bind(prefix, uri)
-    shared_specs = shared_constraint_specs(em)
-    all_world_quantities: dict[str, Any] = {}
+    motions_by_spec: dict[Any, set[str]] = {}
+    for handler in em.handlers:
+        for spec in resolved_constraint_items(handler.motion):
+            motions_by_spec.setdefault(spec, set()).add(str(handler.motion.uri))
+    shared_specs = {spec for spec, motions in motions_by_spec.items() if len(motions) > 1}
     for handler_order, handler in enumerate(em.handlers):
         motion = handler.motion
-        if not isinstance(motion, GuardedMotion):
-            continue
         graph.bind(handler.ns_prefix, handler.ns.uri)
         graph.bind(motion.ns_prefix, motion.ns.uri)
-        contexts = scoped_contexts(em.included_models, motion, handler)
+        contexts = scoped_contexts(em.shared_contexts, motion, handler)
         constraints = resolved_constraint_items(motion, handler)
         context_quantities = motion_context_quantities(contexts, constraints, handler)
         world_quantities = motion_world_quantities(contexts, constraints, handler, context_quantities)
         emit_world_quantities(em, world_quantities)
         emit_context_quantities(em, context_quantities, constraints, world_quantities)
-        all_world_quantities.update(world_quantities)
         emit_path_following(em, constraints, world_quantities)
         emit_constraints(em, motion, constraints, world_quantities)
         emit_detect_acts(em, motion)
@@ -122,18 +135,31 @@ def create_motion_spec_model_graph(model: Model, graph: Graph) -> Graph:
         emit_map_operations(em, motion, constraints, world_quantities)
         emit_constraint_handler(em, handler, motion, world_quantities, shared_specs, handler_order)
         emit_solvers(em, handler, motion, world_quantities)
-    for declaration, declared_node in em.derived_scalar_declarations:
+    targets: dict[URIRef, str] = {}
+    for declaration, declared_node, world_quantities in em.derived_scalar_declarations:
+        target = derived_scalar_quantity(em, declaration, world_quantities)
+        if declared_node in targets:
+            if targets[declared_node] != str(target.uri):
+                raise TextXSemanticError(
+                    f"'{declaration.name}' reads world quantity '{targets[declared_node]}' in one "
+                    f"motion and '{target.uri}' in another -- a shared scalar reads one",
+                    **get_location(declaration),
+                )
+            continue
+        targets[declared_node] = str(target.uri)
         derived = derived_scalar_spec(em, declaration)
         owner = derived.motion
-        emit_map_operations(em, owner, [derived], all_world_quantities)
-        target = derived_scalar_quantity(em, declaration, all_world_quantities)
-        scalar = owned_uri(em, scalar_id(target, derived.view_subspace, None), owner)
-        zero = owned_uri(em, f"{declaration.name}-zero", owner)
-        add_quantity(em, zero, QuantityType.Distance)
+        emit_map_operations(em, owner, [derived], world_quantities)
+        # the node the operator wrote, by the rule every constraint on a world quantity reads
+        scalar = world_constraint_node(em, derived, owner, target, None)
+        zero = owner.derived_uri(f"{declaration.name}-zero")
+        add_quantity(em, zero, constraint_kind(derived))
         em.graph.add((zero, QUDT_SCHEMA.value, Literal(0.0, datatype=XSD.double)))
-        copy_op = owned_uri(em, f"compute-{declaration.name}", owner)
+        copy_op = owner.derived_uri(f"compute-{declaration.name}")
         em.graph.add((copy_op, RDF.type, ALGO_EXT.Addition))
         em.graph.add((copy_op, ALGO_EXT["in"], scalar))
         em.graph.add((copy_op, ALGO_EXT["in"], zero))
         em.graph.add((copy_op, ALGO_EXT.out, declared_node))
+    # last: a selection lists every coordinate over its relation
+    emit_coord_selections(em)
     return graph

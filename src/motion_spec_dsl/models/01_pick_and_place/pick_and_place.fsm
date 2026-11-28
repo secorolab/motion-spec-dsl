@@ -2,6 +2,7 @@ ns fsm = "https://secorolab.github.io/models/pick-and-place/fsm/"
 
 evt loop (ns=fsm) pick_and_place_fsm_events {
     evt E_STEP,
+    evt E_GOAL,
     evt E_PICK_ABOVE_READY,
     evt E_PICK_READY,
     evt E_GRASP_READY,
@@ -10,7 +11,7 @@ evt loop (ns=fsm) pick_and_place_fsm_events {
     evt E_PLACE_READY,
     evt E_OPEN_READY,
     evt E_RETREAT_READY,
-    evt E_RETREAT_SETTLED,
+    evt E_SCENARIO_END,
     evt E_GRASP_LOST_LIFT,
     evt E_GRASP_LOST_PLACE_ABOVE,
     evt E_GRASP_LOST_PLACE,
@@ -24,10 +25,11 @@ evt loop (ns=fsm) pick_and_place_fsm_events {
 }
 
 fsm (ns=fsm) pick_and_place_fsm {
-    description: "Single-arm pick&place; path only home->pick_above, geometric setpoints elsewhere. Grasp-loss during transport (lift/place_above/place) routes to S_RECOVER, which captures and holds the current pose."
+    description: "Single-arm pick&place, started by a behaviour goal; path only home->pick_above, geometric setpoints elsewhere. Grasp-loss during transport (lift/place_above/place) routes to S_RECOVER, which captures and holds the current pose."
 
     states {
         S_START,
+        S_WAIT,
         S_HOME,
         S_PICK_ABOVE,
         S_PICK,
@@ -47,7 +49,8 @@ fsm (ns=fsm) pick_and_place_fsm {
     end:   <S_DONE>
 
     transitions {
-        T_START_HOME          { from: <S_START>,       to: <S_HOME> },
+        T_START_WAIT          { from: <S_START>,       to: <S_WAIT> },
+        T_WAIT_HOME           { from: <S_WAIT>,        to: <S_HOME> },
         T_HOME_PICK_ABOVE     { from: <S_HOME>,        to: <S_PICK_ABOVE> },
         T_PICK_ABOVE_PICK     { from: <S_PICK_ABOVE>,  to: <S_PICK> },
         T_PICK_GRASP          { from: <S_PICK>,        to: <S_GRASP> },
@@ -63,7 +66,8 @@ fsm (ns=fsm) pick_and_place_fsm {
     }
 
     reactions {
-        R_STEP_START { when: <pick_and_place_fsm_events.E_STEP>, do: <T_START_HOME> },
+        R_STEP_START { when: <pick_and_place_fsm_events.E_STEP>, do: <T_START_WAIT> },
+        R_GOAL { when: <pick_and_place_fsm_events.E_GOAL>, do: <T_WAIT_HOME> },
         R_PICK_ABOVE_READY {
             when: <pick_and_place_fsm_events.E_PICK_ABOVE_READY>,
             do:   <T_HOME_PICK_ABOVE>,
@@ -92,7 +96,7 @@ fsm (ns=fsm) pick_and_place_fsm {
             fires { <pick_and_place_fsm_events.E_OPEN_ENTERED> }
         },
         R_RETREAT_READY { when: <pick_and_place_fsm_events.E_RETREAT_READY>, do: <T_OPEN_RETREAT> },
-        R_RETREAT_SETTLED { when: <pick_and_place_fsm_events.E_RETREAT_SETTLED>, do: <T_RETREAT_DONE> },
+        R_SCENARIO_END { when: <pick_and_place_fsm_events.E_SCENARIO_END>, do: <T_RETREAT_DONE> },
         R_LIFT_GRASP_LOST {
             when: <pick_and_place_fsm_events.E_GRASP_LOST_LIFT>,
             do:   <T_LIFT_RECOVER>,

@@ -8,10 +8,28 @@ ktree inst (ns=mbd_mjc) eddie of <eddie_base_tree>
 scene inst (ns=mbd_mjc) mobile_base_driving_scene_mjc {
     scene: <mobile_base_driving_scene>
 
-    // Anchored at the platform's own ground frame: the MJCF's free joint lets it drive away.
+    // No joint holds the robot: its MJCF free joint lets it drive away from where it stands.
     kgraph (ns=mbd_mjc) mobile_base_driving_graph {
-        anchor: <eddie.base_footprint.base_footprint_origin>
+        anchor: <world_body.world>
         tree <eddie>
+
+        // Where the base starts, at the height mobile_platform.xml places its frame above the floor.
+        body world_body {
+            frame world {
+                pose world_in_base_start {
+                    wrt: <eddie.base_footprint.base_footprint_origin>
+                    xyz: (0.0, 0.0, 0.0) m
+                    orientation: euler { axes: xyz extrinsic angles: (0, 0, 0) unit: deg }
+                }
+            }
+            frame start_spot {
+                pose start_spot_in_world {
+                    wrt: <world_body.world>
+                    xyz: (0.0, 0.0, 0.218) m
+                    orientation: euler { axes: xyz extrinsic angles: (0, 0, 0) unit: deg }
+                }
+            }
+        }
     }
 
     agn <agents.eddie> {

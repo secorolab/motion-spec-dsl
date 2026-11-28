@@ -5,3 +5,8 @@ home = [0.0, 0.2618, 3.1416, -2.2689, 0.0, 0.9599, 1.5708]
 [poses.look]
 position = [-0.337565, -0.587367, 0.433612]
 orientation = [0.0, 1.570796, -2.094395]
+
+# The simulation clock on /clock, every step [Hz]: the acceptance test's coordinator runs on it,
+# so its stamps are the run's own.
+[ros.clock]
+rate = 1000.0

@@ -12,6 +12,9 @@ exec-context (ns=app) mobile-base-table-alignment-exec {
 
 context (ns=app) shared {
     world {
+        gravity gravity-field {
+            as-seen-by: <world_body.world>
+        } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-left-ee-table {
             of:         <left_arm.bracelet_link.bracelet_link_origin>,
             wrt:        <mobile_base_table_alignment_graph.table.table_top>,
@@ -48,6 +51,21 @@ context (ns=app) shared {
             of:         <left_arm.base_link.base_link_origin>,
             wrt:        <mobile_base_table_alignment_graph.table.table_top>,
             as-seen-by: <mobile_base_table_alignment_graph.table.table_top>
+        },
+        pose pose-base-world {
+            of:         <eddie.base_footprint.base_footprint_origin>,
+            wrt:        <world_body.world>,
+            as-seen-by: <world_body.world>
+        },
+        pose pose-start-spot-world {
+            of:         <mobile_base_table_alignment_graph.world_body.start_spot>,
+            wrt:        <world_body.world>,
+            as-seen-by: <world_body.world>
+        },
+        pose pose-aligned-spot-world {
+            of:         <mobile_base_table_alignment_graph.table.aligned_spot>,
+            wrt:        <world_body.world>,
+            as-seen-by: <world_body.world>
         },
         joint-position left-redundancy {
             joint: <left_arm.joint_3>,
@@ -93,12 +111,41 @@ context (ns=app) shared {
             as-seen-by: <eddie.base_link.base_link_origin>
         },
         wrench platform-force {
+            commanded,
             of:         <eddie.base_link.base_link_origin>,
             ref-point:  <eddie.base_link.base_link_origin>,
             as-seen-by: <eddie.base_link.base_link_origin>
         },
+        // The wait's platform hold, as 07 holds the same base still.
+        linear-velocity zero-linear    = 0.0 m/s,
+        linear-velocity speed-band     = 0.02 m/s,
+        angular-velocity zero-angular  = 0.0 rad/s,
+        angular-velocity rate-band     = 0.05 rad/s,
+        force platform-force-limit     = 260.0 N,
+        torque platform-moment-limit   = 45.0 Nm,
 
         torque arm-torque-limit = 35.0 Nm
+    }
+}
+
+// The acceptance test's coordinator (bdd_exec_ros2) starts the run with a behaviour goal, hears
+// its boundary events, and observes the scene poses its criteria compare.
+ros (ns=app) {
+    publishers {
+        bdd-events: topic "/bdd/events" message "bdd_ros2_interfaces/msg/Event",
+        scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
+    },
+    action-servers {
+        align-bhv: action "/bdd/align_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
+            on-goal: produce event <fsm.E_GOAL>,
+        },
+    },
+    always {
+        publish at 50.0 Hz to <ros.publishers.scene-poses> with {
+            <workspaces.start_ws>: <shared.world.pose-start-spot-world>,
+            <workspaces.aligned_ws>: <shared.world.pose-aligned-spot-world>,
+            <agents.eddie>: <shared.world.pose-base-world>,
+        },
     }
 }
 
@@ -106,6 +153,28 @@ tolerances {
     linear-velocity: 0.01 m/s,
     position:        0.01 m,
     orientation:     0.01 rad
+}
+
+guarded-motion (ns=app) wait {
+    description: "Hold the platform still and each hand where it started until a behaviour goal arrives"
+
+    context {}
+
+    when {}
+
+    while {
+        hold-x:   keeping <shared.spec.platform-velocity>.linvel.x equal to <shared.spec.zero-linear> within <shared.spec.speed-band>,
+        hold-y:   keeping <shared.spec.platform-velocity>.linvel.y equal to <shared.spec.zero-linear> within <shared.spec.speed-band>,
+        hold-yaw: keeping <shared.spec.platform-velocity>.angvel.z equal to <shared.spec.zero-angular> within <shared.spec.rate-band>,
+        left-hold-pos:    keeping <shared.world.pose-left-ee-table>.position    equal to <shared.spec.left-ee-hold>.position    within <shared.spec.ee-pos-band>,
+        left-hold-ori:    keeping <shared.world.pose-left-ee-table>.orientation equal to <shared.spec.left-ee-hold>.orientation within <shared.spec.ee-ori-band>,
+        right-hold-pos:   keeping <shared.world.pose-right-ee-table>.position    equal to <shared.spec.right-ee-hold>.position    within <shared.spec.ee-pos-band>,
+        right-hold-ori:   keeping <shared.world.pose-right-ee-table>.orientation equal to <shared.spec.right-ee-hold>.orientation within <shared.spec.ee-ori-band>,
+        left-redundancy:  keeping <shared.world.left-redundancy> equal to <shared.spec.left-redundancy-target>,
+        right-redundancy: keeping <shared.world.right-redundancy> equal to <shared.spec.right-redundancy-target>
+    }
+
+    until {}
 }
 
 guarded-motion (ns=app) align {
@@ -143,10 +212,17 @@ constraint-handler (ns=app) handler-align {
     runs-in: <fsm.S_ALIGN>
     monitors {
         mon-align-aligned: monitor <align.aligned> {
-            satisfied for 0.5 s { trigger: event <fsm.E_ALIGNED> }
+            satisfied for 0.5 s {
+                trigger: event <fsm.E_ALIGNED>,
+                publish: events { <fsm.E_ALIGNED> } to <ros.publishers.bdd-events>,
+                result: succeeded <ros.action-servers.align-bhv> { result.trinary.value: TRUE }
+            }
         },
         mon-align-contact-lost: monitor <align.contact-lost> {
-            satisfied { trigger: event <fsm.E_CONTACT_LOST> }
+            satisfied {
+                trigger: event <fsm.E_CONTACT_LOST>,
+                result: succeeded <ros.action-servers.align-bhv> { result.trinary.value: FALSE }
+            }
         }
     }
     controllers {
@@ -164,14 +240,12 @@ constraint-handler (ns=app) handler-align {
         left-arm-solver: serial-chain {
             agent:     <agents.left_arm>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (9.726078, -0.905395, -0.905405) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         right-arm-solver: serial-chain {
             agent:     <agents.right_arm>,
             algorithm: achd,
-            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } },
-            gravity:   (9.726078, 0.905395, -0.905405) m/s^2
+            limits {   torque: saturation { max: <shared.spec.arm-torque-limit> } }
         },
         platform-velocity-solver: mobile-platform {
             agent:         <agents.eddie>,
@@ -185,5 +259,26 @@ constraint-handler (ns=app) handler-align {
             configuration: "aligned",
             quantity:      <shared.spec.platform-force>
         }
+    }
+}
+
+constraint-handler (ns=app) handler-wait {
+    handles: <wait>
+    runs-in: <fsm.S_WAIT>
+    controllers {
+        pid ctrl-wait-left-hold-pos  { constraint: <wait.left-hold-pos>,  measured-derivative: <shared.world.twist-left-ee-base>.linvel,  Kp: 9000, Ki: 1200, Kd: 280, decay: 0.99 } via <handler-align.left-arm-solver>,
+        pid ctrl-wait-left-hold-ori  { constraint: <wait.left-hold-ori>,  measured-derivative: <shared.world.twist-left-ee-base>.angvel,  Kp: 4000, Ki: 600,  Kd: 500, decay: 0.99 } via <handler-align.left-arm-solver>,
+        pid ctrl-wait-right-hold-pos { constraint: <wait.right-hold-pos>, measured-derivative: <shared.world.twist-right-ee-base>.linvel, Kp: 9000, Ki: 1200, Kd: 280, decay: 0.99 } via <handler-align.right-arm-solver>,
+        pid ctrl-wait-right-hold-ori { constraint: <wait.right-hold-ori>, measured-derivative: <shared.world.twist-right-ee-base>.angvel, Kp: 4000, Ki: 600,  Kd: 500, decay: 0.99 } via <handler-align.right-arm-solver>,
+        pid ctrl-wait-left-redundancy  { constraint: <wait.left-redundancy>,  output-saturation: saturation { max: <shared.spec.redundancy-torque-limit> }, Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad } as torque via <handler-align.left-arm-solver>,
+        pid ctrl-wait-right-redundancy { constraint: <wait.right-redundancy>, output-saturation: saturation { max: <shared.spec.redundancy-torque-limit> }, Kp: 70, Ki: 0, Kd: 15, decay: 0, error-normalization: (-pi, pi) rad } as torque via <handler-align.right-arm-solver>,
+        pid ctrl-wait-hold-x   { constraint: <wait.hold-x>, output-saturation: saturation { max: <shared.spec.platform-force-limit> }, Kp: 220, Ki: 400, Kd: 0, decay: 0 } as force apply at <eddie.base_link> via <handler-align.platform-force-solver>,
+        pid ctrl-wait-hold-y   { constraint: <wait.hold-y>, output-saturation: saturation { max: <shared.spec.platform-force-limit> }, Kp: 220, Ki: 400, Kd: 0, decay: 0 } as force apply at <eddie.base_link> via <handler-align.platform-force-solver>,
+        pid ctrl-wait-hold-yaw { constraint: <wait.hold-yaw>, output-saturation: saturation { max: <shared.spec.platform-moment-limit> }, Kp: 25, Ki: 50, Kd: 0, decay: 0 } as torque apply at <eddie.base_link> via <handler-align.platform-force-solver>
+    }
+    solvers {
+        <handler-align.left-arm-solver>,
+        <handler-align.right-arm-solver>,
+        <handler-align.platform-force-solver>
     }
 }

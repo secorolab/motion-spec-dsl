@@ -8,6 +8,11 @@ WorldQuantity:
     type=NonGravityWorldQuantityType name=IRI_TRUNK ("{" props=GeometricProps "}")?
 ;
 
+WorldGravity:
+    "gravity" name=IRI_TRUNK "{" "as-seen-by" ":" "<" as_seen_by=[scene.Frame|FQN] ">" "}"
+    "=" coords=Coordinates unit=LinearAccelerationUnit
+;
+
 NonGravityWorldQuantityType:
     "velocity-twist" | "wrench" | "pose" | "joint-position" | "joint-velocity" | "joint-force"
 ;
@@ -23,6 +28,8 @@ GeoPropPair:
     | key="estimated-from" ":" "<" agent=[scene.Agent|FQN] ">" observer=ObserverSpec
     | key="re-tare-on" ":" "{" events+=EventName[","] ","? "}"
     | key="normalization" ":" normalization=AngleRange
+    | key="commanded"
+    | key="measured"
 ;
 
 FrameProp:
@@ -97,7 +104,7 @@ VectorQuantityType:
     "linear-jerk"         |
     "force"               |
     "torque"              |
-    "free-vector"
+    "vector"
 ;
 
 ScalarQuantityType:
@@ -246,7 +253,7 @@ RelativeOrientation:
 EulerAxes: 'xyz' | 'xzy' | 'yxz' | 'yzx' | 'zxy' | 'zyx' ;
 
 EulerAngles:
-    "euler" "{" "axes" ":" axes=EulerAxes extrinsic?="extrinsic"
+    "euler" "{" "axes" ":" axes=EulerAxes (extrinsic?="extrinsic" | "intrinsic")
         "," "angles" ":" angles=Coordinates (unit=AngleUnit)?
     "}"
 ;
@@ -344,7 +351,7 @@ ProfileSpec:
         "max-acceleration" ":" max_acceleration=ContextRef
         ("," "measured-velocity" ":" measured_velocity=View)?
         ("," "max-jerk" ":" max_jerk=ContextRef)?
-        ("," "shape" ":" shape=VelocityProfileShape)?
+        "," "shape" ":" shape=VelocityProfileShape
     "}"
 ;
 

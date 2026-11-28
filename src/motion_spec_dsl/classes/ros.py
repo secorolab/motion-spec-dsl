@@ -20,34 +20,18 @@ class RosActionServerDecl(NamedNamespaceObject):
 
 
 class RosSubscriptionDecl(NamedNamespaceObject):
-    """A standing subscription: detections and the poses they write, or a camera's images."""
+    """A subscribed topic: the channel it arrives on, its message, and the camera whose images it carries."""
 
-    def __init__(
-        self,
-        parent,
-        name,
-        channel_name,
-        type_name,
-        targets,
-        pose_field,
-        pose_container,
-        observed,
-        cameras,
-    ) -> None:
+    def __init__(self, parent, name, channel_name, type_name, cameras) -> None:
         super().__init__(parent=parent, name=name)
         self.channel_name = channel_name
         self.type_name = type_name
-        self.targets = targets
-        self.pose_field = pose_field
-        self.pose_container = pose_container
-        self.observed = observed
         self.cameras = cameras
         if len(cameras) > 1:
             raise ValueError(
                 f"subscription '{self.name}' carries {len(cameras)} cameras -- a channel carries "
                 "one, or nothing tells the images apart"
             )
-        self.pose_path = f"{pose_container}.{pose_field}" if pose_field and pose_container else None
 
 
 class RosMeasurementAssign:

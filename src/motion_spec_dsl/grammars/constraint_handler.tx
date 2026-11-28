@@ -9,11 +9,24 @@ import motion_spec
 SaturationSpec:
     "saturation" "{"
         (
-            "max" ":" maximum=ContextRef |
+            "max" ":" (
+                maximum=ContextRef
+                | "{" (
+                      subspace_bounds+=SubspaceBounds[","]
+                    | axis_bounds+=AxisBound[","]
+                    | joint_bounds+=JointBound[","]
+                  ) "}"
+            ) |
             "lower" ":" lower=ContextRef "," "upper" ":" upper=ContextRef
         )
     "}"
 ;
+
+SubspaceBounds: subspace=SaturationSubspace ":" "{" bounds+=AxisBound[","] "}" ;
+SaturationSubspace: "linear" | "angular" ;
+AxisBound: axis=SaturationAxis ":" maximum=ContextRef ;
+SaturationAxis: "normal-a" | "normal-b" | "tangent" | "x" | "y" | "z" ;
+JointBound: "<" joint=[scene.RevoluteJoint|FQN] ">" ":" maximum=ContextRef ;
 
 ConstraintHandler:
     "constraint-handler" "(" "ns" "=" ns=[NamespaceDeclare|FQN] ")" name=IRI_TRUNK "{"
@@ -45,7 +58,7 @@ SolverItem: SolverAlias | SolverEntry ;
 SolverAlias: (name=IRI_TRUNK ":")? "<" ref=SolverRef ">" ;
 
 MonitorEntry:
-    name=IRI_TRUNK ":" "monitor" "<" constraint=MonitorTarget ">" "{"
+    name=IRI_TRUNK ":" "monitor" ( message=MessageMonitorRef | "<" constraint=MonitorTarget ">" ) "{"
         states*=MonitorStateBlock[","] ","?
     "}"
 ;
@@ -74,6 +87,13 @@ RosFieldValue: literal=FLOAT | literal=STRING | constant=ID ;
 
 RosTopicDecl: name=IRI_TRUNK ":" "topic" channel_name=STRING "message" type_name=STRING ;
 
+RosSubscriptionDecl:
+    name=IRI_TRUNK ":" "topic" channel_name=STRING "message" type_name=STRING
+    ("{" "observes" "{" cameras+=CameraTargetRef[","] ","? "}" "}")?
+;
+
+CameraTargetRef: "<" ref=[scene.CameraSensorSpec|FQN] ">" ;
+
 RosActionServerDecl:
     name=IRI_TRUNK ":" "action" channel_name=STRING "type" type_name=STRING "{"
         "on-goal" ":" "produce" "event" goal_event=EventName ","?
@@ -87,6 +107,7 @@ ControllerEntry:
         type="feed-forward" name=IRI_TRUNK "{" params=FeedForwardControllerParams "}"
     )
     ("as" command_type=QuantityType)?
+    ("along" direction=ContextRef)?
     ("apply" "at" "<" apply_at=[scene.RigidBody|FQN] ">")?
     ("via" "<" solver=SolverRef ">")?
 ;
@@ -120,6 +141,8 @@ FeedForwardControllerParams:
 JointGains: value=ConstExpr | "{" joints+=JointGain[","] "}" ;
 JointGain: "<" joint=[scene.RevoluteJoint|FQN] ">" ":" value=ConstExpr ;
 MonitorTarget: UntilMonitorRef | WhenMonitorRef | ConstraintRef ;
+MessageMonitorRef: "<" topic=[RosSubscriptionDecl|FQN] ">" "where" path+=ID['.'] "=" value=RosMatchValue ;
+RosMatchValue: value=RosFieldValue | "<" ns=[NamespaceDeclare|IRI_TRUNK] "." name=IRI_TRUNK ">" ;
 UntilMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "until" ;
 WhenMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "when" ;
 ControllerRef: controller=[ControllerEntry|FQN] ;
@@ -131,10 +154,10 @@ SerialChainSolver:
     name=IRI_TRUNK ":" "serial-chain" "{"
         "agent"     ":" "<" agent=[scene.Agent|FQN] ">" ","
         "algorithm" ":" (
-              algorithm=DynamicsAlgorithm ("," limits=SolverLimits)? ("," "gravity" ":" gravity_value=GravityValue)?
-            | algorithm="ipk" ("," "gravity" ":" gravity_value=GravityValue)?
+              algorithm=DynamicsAlgorithm ("," limits=SolverLimits)?
+            | algorithm="ipk"
             | algorithm=ForwardKinematicsAlgorithm
-            | algorithm="ivk"
+            | algorithm="ivk" (velocity_ik=VelocityIkMethod)?
         )
     "}"
 ;
@@ -159,9 +182,18 @@ CommandForwardingSolver:
     "}"
 ;
 
+VelocityIkMethod: method=VelocityIkMethodName ("{" settings*=VelocityIkSetting[","] "}")? ;
+VelocityIkMethodName: "pinv" | "givens" | "nso" | "wdls" ;
+VelocityIkSetting:
+      key=VelocityIkScalarKey ":" value=ConstExpr
+    | key=VelocityIkJointKey ":" "{" joints+=JointGain[","] "}"
+    | key="task-weights" ":" "(" weights+=ConstExpr[","] ")"
+;
+VelocityIkScalarKey: "tolerance" | "maximum-iterations" | "damping" | "nullspace-gain" ;
+VelocityIkJointKey: "joint-weights" | "nullspace-target" | "nullspace-weights" ;
+
 SolverLimits:
     "limits" "{" entries+=TorqueLimit "}"
 ;
 TorqueLimit: target="torque" ":" saturation=SaturationSpec ;
 
-GravityValue: ("=")? coords=Coordinates unit=LinearAccelerationUnit | ref=ContextRef ;
