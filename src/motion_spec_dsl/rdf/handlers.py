@@ -68,7 +68,6 @@ from motion_spec_dsl.rdf.geometry import (
     emit_zero_position_coordinate,
 )
 from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
-from motion_spec_dsl.rdf.quantities import emit_context_members
 from motion_spec_dsl.vocab import (
     ALGO_EXT,
     APP,
@@ -872,7 +871,6 @@ def emit_constraint_handler(
         )
     state = HandlerState(handler, motion, world_quantities, shared_specs)
     em.graph.add((state.handler_node, RDF.type, CSTR_HDL.ConstraintHandler))
-    emit_context_members(em, state.handler_node, handler)
     em.graph.add((state.handler_node, APP.order, Literal(handler_order)))
     em.graph.add((state.handler_node, CSTR_HDL.motion, URIRef(motion.uri)))
     if handler.runs_in is not None:

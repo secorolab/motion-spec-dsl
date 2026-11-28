@@ -67,11 +67,7 @@ from motion_spec_dsl.rdf.expressions import (
 from motion_spec_dsl.rdf.geometry import emit_profile_view_node, view_node
 from motion_spec_dsl.rdf.model import CONSTRAINT_TYPE_OVERRIDE, CSTR_TYPE_NAME, SCALAR_UNIT
 from motion_spec_dsl.rdf.plans import ReferencePlan, resolve_constraint_quantity
-from motion_spec_dsl.rdf.quantities import (
-    emit_context_members,
-    emit_duration_measure,
-    path_geometry_node,
-)
+from motion_spec_dsl.rdf.quantities import emit_duration_measure, path_geometry_node
 from motion_spec_dsl.vocab import (
     ALGO_EXT,
     CSTR,
@@ -685,10 +681,9 @@ def emit_detect_acts(em: Emission, motion: GuardedMotion) -> None:
 
 
 def emit_guarded_motion(em: Emission, motion: GuardedMotion) -> None:
-    """The guarded motion: its context members and its when, while and until constraints."""
+    """The guarded motion: its when, while and until constraints."""
     motion_node = URIRef(motion.uri)
     em.graph.add((motion_node, RDF.type, MOT.GuardedMotion))
-    emit_context_members(em, motion_node, motion)
     em.graph.add((motion_node, SDO.name, Literal(motion.name)))
     if motion.description:
         em.graph.add((motion_node, SDO.description, Literal(motion.description)))

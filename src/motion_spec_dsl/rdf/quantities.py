@@ -46,7 +46,6 @@ from motion_spec_dsl.classes.context import (
     ConfigValue,
     ContextDeclarationType,
     ContextQuantity,
-    ContextQuantityAlias,
     DerivedScalarValue,
     DirectionBetween,
     Measure,
@@ -74,7 +73,7 @@ from motion_spec_dsl.classes.coordinates import (
     WrenchCoordinate,
 )
 from motion_spec_dsl.classes.dimensions import DimensionError, infer
-from motion_spec_dsl.classes.motion_spec import ContextDeclReference
+from motion_spec_dsl.classes.motion_spec import QuantityContextDecl
 from motion_spec_dsl.classes.path import AdmittanceSpec, ProfileSpec
 from motion_spec_dsl.classes.units import DSL_UNITS, QUDT_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.rdf.common import JOINT_TYPES
@@ -199,15 +198,16 @@ def emit_duration_measure(em: Emission, node: URIRef, value: Measure) -> None:
     emit_scalar_quantity(em, node, value.value, NS_MM_QUDT_QTY["Time"], DSL_UNITS[value.unit].iri)
 
 
-def emit_context_members(em: Emission, block_node: URIRef, block: Any) -> None:
-    """A block's own declared quantities as members of it; references and aliases declare none."""
-    em.graph.add((block_node, RDF.type, PROV.Collection))
-    for ctx in block.context:
-        if isinstance(ctx, ContextDeclReference):
-            continue
-        for item in ctx.declaration:
-            if not isinstance(item, ContextQuantityAlias):
-                em.graph.add((block_node, PROV.hadMember, URIRef(item.uri)))
+def emit_context_member(em: Emission, node: URIRef, quantity: Any) -> None:
+    """An emitted quantity as a member of the motion, handler or shared context that declares it.
+
+    A view's own world pose is declared by no context, so it is a member of none.
+    """
+    declaration = quantity.parent
+    if isinstance(declaration, QuantityContextDecl):
+        block_node = URIRef(declaration.parent.uri)
+        em.graph.add((block_node, RDF.type, PROV.Collection))
+        em.graph.add((block_node, PROV.hadMember, node))
 
 
 def emit_stated_pose(em: Emission, node: URIRef, quantity: Any) -> None:
@@ -341,6 +341,7 @@ def emit_world_quantities(em: Emission, world_quantities: dict[str, WorldQuantit
     for quantity in world_quantities.values():
         node = URIRef(quantity.uri)
         em.graph.add((node, RDF.type, SOSA.ObservableProperty))
+        emit_context_member(em, node, quantity)
         WORLD_QUANTITY_EMITTERS.get(quantity.type, emit_world_observable)(em, node, quantity)
 
 
@@ -1126,6 +1127,7 @@ def emit_context_quantities(
             if node in em.emitted_context_quantities:
                 continue
             em.emitted_context_quantities.add(node)
+        emit_context_member(em, node, quantity)
         emit(em, node, quantity, constraints, world_quantities)
 
 

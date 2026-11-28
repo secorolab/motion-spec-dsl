@@ -12,6 +12,7 @@ evt loop (ns=fsm) pick_and_place_fsm_events {
     evt E_OPEN_READY,
     evt E_RETREAT_READY,
     evt E_SCENARIO_END,
+    evt E_SCENARIO_END_TIMEOUT,
     evt E_GRASP_LOST_LIFT,
     evt E_GRASP_LOST_PLACE_ABOVE,
     evt E_GRASP_LOST_PLACE,
@@ -60,9 +61,11 @@ fsm (ns=fsm) pick_and_place_fsm {
         T_PLACE_OPEN          { from: <S_PLACE>,       to: <S_OPEN> },
         T_OPEN_RETREAT        { from: <S_OPEN>,        to: <S_RETREAT> },
         T_RETREAT_DONE        { from: <S_RETREAT>,     to: <S_DONE> },
+        T_RETREAT_TIMEOUT     { from: <S_RETREAT>,     to: <S_DONE> },
         T_LIFT_RECOVER        { from: <S_LIFT>,        to: <S_RECOVER> },
         T_PLACE_ABOVE_RECOVER { from: <S_PLACE_ABOVE>, to: <S_RECOVER> },
-        T_PLACE_RECOVER       { from: <S_PLACE>,       to: <S_RECOVER> }
+        T_PLACE_RECOVER       { from: <S_PLACE>,       to: <S_RECOVER> },
+        T_RECOVER_DONE        { from: <S_RECOVER>,     to: <S_DONE> }
     }
 
     reactions {
@@ -97,6 +100,7 @@ fsm (ns=fsm) pick_and_place_fsm {
         },
         R_RETREAT_READY { when: <pick_and_place_fsm_events.E_RETREAT_READY>, do: <T_OPEN_RETREAT> },
         R_SCENARIO_END { when: <pick_and_place_fsm_events.E_SCENARIO_END>, do: <T_RETREAT_DONE> },
+        R_SCENARIO_END_TIMEOUT { when: <pick_and_place_fsm_events.E_SCENARIO_END_TIMEOUT>, do: <T_RETREAT_TIMEOUT> },
         R_LIFT_GRASP_LOST {
             when: <pick_and_place_fsm_events.E_GRASP_LOST_LIFT>,
             do:   <T_LIFT_RECOVER>,
@@ -111,6 +115,7 @@ fsm (ns=fsm) pick_and_place_fsm {
             when: <pick_and_place_fsm_events.E_GRASP_LOST_PLACE>,
             do:   <T_PLACE_RECOVER>,
             fires { <pick_and_place_fsm_events.E_RECOVER_ENTERED> }
-        }
+        },
+        R_RECOVER { when: <pick_and_place_fsm_events.E_RECOVER>, do: <T_RECOVER_DONE> }
     }
 }

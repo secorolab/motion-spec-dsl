@@ -41,7 +41,7 @@ from motion_spec_dsl.rdf.geometry import emit_coord_selections
 from motion_spec_dsl.rdf.handlers import emit_constraint_handler
 from motion_spec_dsl.rdf.plans import derived_scalar_quantity, derived_scalar_spec
 from motion_spec_dsl.rdf.quantities import (
-    emit_context_members,
+    emit_context_member,
     emit_context_quantities,
     emit_world_quantities,
 )
@@ -61,8 +61,7 @@ def emit_execution_spec(em: Emission, spec: ExecutionContext) -> list[tuple[str,
 
 
 def emit_context_spec(em: Emission, spec: ContextSpec) -> list[tuple[str, Any]]:
-    """A context block's members and the gravitational field its world states; binds its namespace."""
-    emit_context_members(em, URIRef(spec.uri), spec)
+    """The gravitational field a context block's world states, as its member; binds its namespace."""
     for gravity in (
         item
         for ctx in spec.context
@@ -71,6 +70,7 @@ def emit_context_spec(em: Emission, spec: ContextSpec) -> list[tuple[str, Any]]:
         if isinstance(item, WorldGravity)
     ):
         node = URIRef(gravity.uri)
+        emit_context_member(em, node, gravity)
         add_quantity(em, node, QuantityType.LinearAcceleration, QUDT_QKIND.AccelerationOfGravity)
         em.graph.add((node, RDF.type, GEOM_COORD.VectorXYZ))
         em.graph.add((node, RDF.type, RBDYN_COORD.UniformGravitationalFieldCoordinate))

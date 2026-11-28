@@ -361,7 +361,9 @@ guarded-motion (ns=app) retreat {
     context {
         spec {
             length retreat-z-lo = 0.20 m,
-            length retreat-z-hi = 0.24 m
+            length retreat-z-hi = 0.24 m,
+            // The 2 s after-retreat window plus the coordinator's 0.5 s status tick, doubled.
+            duration scenario-end-timeout = 5.0 s
         }
     }
 
@@ -376,8 +378,9 @@ guarded-motion (ns=app) retreat {
         open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
     }
 
-    until all {
-        at-retreat-settled: <shared.world.pose-ee-base>.position.z between <spec.retreat-z-lo> and <spec.retreat-z-hi>
+    until any {
+        at-retreat-settled:     <shared.world.pose-ee-base>.position.z between <spec.retreat-z-lo> and <spec.retreat-z-hi>,
+        scenario-end-timed-out: elapsed greater than <spec.scenario-end-timeout>
     }
 }
 
@@ -673,8 +676,11 @@ constraint-handler (ns=app) handler-retreat {
         mon-scenario-end: monitor <ros.subscribers.bdd-scenario-events> where uri = <acc.scenario-end> {
             satisfied { trigger: event <fsm.E_SCENARIO_END> }
         },
-        mon-retreat-settled: monitor <retreat.until> {
+        mon-retreat-settled: monitor <retreat.at-retreat-settled> {
             satisfied { flag: retreat-settled }
+        },
+        mon-scenario-end-timeout: monitor <retreat.scenario-end-timed-out> {
+            satisfied { trigger: event <fsm.E_SCENARIO_END_TIMEOUT> }
         }
     }
 
