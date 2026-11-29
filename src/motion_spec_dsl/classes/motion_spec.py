@@ -29,13 +29,17 @@ class ExecutionContext(IHasNamespaceDeclare, IDerivesNodes):
     name; `schema:name` keeps the name as written.
     """
 
-    def __init__(self, parent, ns, name, scene, platform, config, timestep, timestep_unit) -> None:
+    def __init__(
+        self, parent, ns, name, scene, platform, config, timestep, timestep_unit, tick_ns, tick
+    ) -> None:
         super().__init__(parent=parent, ns=ns, name=name)
         self.scene = scene
         self.platform = platform
         self.config = config or None
         self.timestep = const_value(timestep)
         self.timestep_unit = timestep_unit
+        self.tick_ns = tick_ns
+        self.tick = tick
 
 
 class ToleranceDefaults:

@@ -8,6 +8,7 @@ exec-context (ns=app) arc-tracing-with-admittance-exec {
     platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
+    tick:       <fsm.E_STEP>
 }
 
 // The acceptance test's coordinator starts the run with a behaviour goal and observes its poses.

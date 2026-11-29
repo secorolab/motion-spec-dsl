@@ -12,6 +12,7 @@ exec-context (ns=app) real-arm-pose-hold-exec {
                 }
     config:     "robot.toml"
     timestep:   1.0 ms
+    tick:       <fsm.E_STEP>
 }
 
 context (ns=app) shared {

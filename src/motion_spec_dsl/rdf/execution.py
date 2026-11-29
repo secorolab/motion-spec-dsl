@@ -11,7 +11,7 @@ from typing import Any
 from rdf_utils import MediaType
 from rdf_utils.models.prov import add_directory_location, add_file_entity
 from rdf_utils.namespace import NS_MM_QUDT_QTY
-from rdflib.namespace import PROV, RDF, RDFS, SDO, SSN
+from rdflib.namespace import PROV, RDF, RDFS, SDO, SSN, Namespace
 from rdflib.term import Literal, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
@@ -106,6 +106,8 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
     timestep = URIRef(f"{context.uri}.timestep")
     emit_scalar_quantity(em, timestep, float(context.timestep), NS_MM_QUDT_QTY["Time"], DSL_UNITS[context.timestep_unit].iri)
     em.graph.add((node, EXEC.timestep, timestep))
+    if context.tick is not None:
+        em.graph.add((node, EXEC.tick, Namespace(context.tick_ns.uri)[context.tick.name]))
     if context.config:
         path = Path(context.config).expanduser()
         root = None

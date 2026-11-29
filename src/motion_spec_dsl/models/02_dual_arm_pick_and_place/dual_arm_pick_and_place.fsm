@@ -63,7 +63,8 @@ fsm (ns=fsm) dual_arm_pick_and_place_fsm {
         T_RETREAT_DONE        { from: <S_RETREAT>,     to: <S_DONE> },
         T_LIFT_RECOVER        { from: <S_LIFT>,        to: <S_RECOVER> },
         T_PLACE_ABOVE_RECOVER { from: <S_PLACE_ABOVE>, to: <S_RECOVER> },
-        T_PLACE_RECOVER       { from: <S_PLACE>,       to: <S_RECOVER> }
+        T_PLACE_RECOVER       { from: <S_PLACE>,       to: <S_RECOVER> },
+        T_RECOVER_DONE        { from: <S_RECOVER>,     to: <S_DONE> }
     }
 
     reactions {
@@ -120,6 +121,7 @@ fsm (ns=fsm) dual_arm_pick_and_place_fsm {
             when: <dual_arm_pick_and_place_fsm_events.E_GRASP_LOST_PLACE>,
             do:   <T_PLACE_RECOVER>,
             fires { <dual_arm_pick_and_place_fsm_events.E_RECOVER_ENTERED> }
-        }
+        },
+        R_RECOVER { when: <dual_arm_pick_and_place_fsm_events.E_RECOVER>, do: <T_RECOVER_DONE> }
     }
 }

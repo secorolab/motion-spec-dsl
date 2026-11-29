@@ -8,6 +8,7 @@ exec-context (ns=app) mobile-base-driving-exec {
     platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
+    tick:       <fsm.E_STEP>
 }
 
 // A platform has no chain to forward its state through, so its twist and wrench are solver-owned slots.

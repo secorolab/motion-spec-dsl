@@ -89,14 +89,13 @@ def model_root(model) -> Path:
     )
 
 
-def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> Dataset:
-    """Write the model's one RDF document to PATH and return it as a dataset.
+def model_dataset(model) -> Dataset:
+    """The model's RDF as a dataset, written nowhere.
 
-    The document's named graphs are the model, which names the SHACL shapes it must conform to
-    (`app:constraints`), and the DSL's provenance bundle. DATASET_FORMAT is one of
-    `DatasetFormat`.
+    Its named graphs are the model, which names the SHACL shapes it must conform to
+    (`app:constraints`), and the DSL's provenance bundle. A tool that joins the model with
+    other graphs adds them here and writes the one dataset itself.
     """
-    dataset_format = DatasetFormat(dataset_format)
     document = Dataset(default_union=True)
     bundle_id, info = create_pkg_bundle(document, "motion_spec_dsl")
     shared = model_root(model)
@@ -115,7 +114,6 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     add_agent(bundle, scene_dsl.purl, (), acted_on_behalf_of=info.purl)
     for activity in bundle.objects(graph_id, PROV.wasGeneratedBy):
         bundle.add((activity, PROV.wasAssociatedWith, scene_dsl.purl))
-    path.parent.mkdir(parents=True, exist_ok=True)
     model_graph = document.graph(graph_id)
     terms = {term for triple in model_graph for term in triple if isinstance(term, URIRef)}
     # the shapes of every vocabulary the model uses: it is checked against what it states
@@ -127,6 +125,16 @@ def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> 
     }:
         model_graph.add((graph_id, APP["constraints"], URIRef(shape)))
     check_shacl_constraints(bundle, {URL_MM_PROV_SHACL: "turtle", URL_MM_PROV_EXT_SHACL: "turtle"})
-    path.write_text(document.serialize(format=dataset_format, indent=2, auto_compact=True))
+    return document
+
+
+def generate(model, path: Path, dataset_format: str = DatasetFormat.JSON_LD) -> Dataset:
+    """Write the model's one RDF document, `model_dataset`, to PATH and return it.
+
+    DATASET_FORMAT is one of `DatasetFormat`.
+    """
+    document = model_dataset(model)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(document.serialize(format=DatasetFormat(dataset_format), indent=2, auto_compact=True))
     log.info("wrote %s", path)
     return document

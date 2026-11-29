@@ -9,6 +9,7 @@ exec-context (ns=app) drawer-opening-exec {
     platform:   simulation { name: MuJoCo }
     config:     "robot.toml"
     timestep:   1.0 ms
+    tick:       <fsm.E_STEP>
 }
 
 context (ns=app) shared {

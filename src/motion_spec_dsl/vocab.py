@@ -77,6 +77,7 @@ class EXEC(DefinedNamespace):
     RealWorld: URIRef
 
     realizes: URIRef
+    tick: URIRef
 
     _extras = [
         "has-mapping",
