@@ -10,7 +10,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
-from rdflib.namespace import RDF
+from rdflib.namespace import PROV, RDF
 from rdflib.term import URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
@@ -36,7 +36,6 @@ from motion_spec_dsl.rdf.common import (
     scalar_id,
 )
 from motion_spec_dsl.rdf.emission import (
-    CoordSelection,
     Emission,
     add_quantity,
     emit_quantity_kind,
@@ -209,13 +208,9 @@ def emit_map_operations(
 
 
 def emit_distance_between_op(em: Emission, motion, spec: ConstraintSpecification, world_quantities: dict) -> None:
-    """The distance between two poses' origins, and which coordinate of each pose it reads."""
+    """The distance between two poses' origins, derived from the two pose coordinates the constraint names."""
     plan = distance_plan(em, spec, world_quantities)
-    distance_id = scalar_id(plan.target, "distance", None)
-    if distance_id in em.emitted_distance_ops:
-        return
-    em.emitted_distance_ops.add(distance_id)
-    distance_node = plan.target.derived_uri(distance_id)
+    distance_node = plan.target.derived_uri(scalar_id(plan.target, "distance", None))
     add_quantity(em, distance_node, QuantityType.Distance)
     em.graph.add((distance_node, RDF.type, GEOM_COORD.DistanceReference))
     relation = distance_relation(
@@ -228,22 +223,8 @@ def emit_distance_between_op(em: Emission, motion, spec: ConstraintSpecification
     )
     em.graph.add((distance_node, GEOM_COORD.of, relation))
     # origin Points cannot tell a live pose from its snapshot
-    policy = URIRef(f"{distance_node}-selection-policy")
-    for index, operand in enumerate((plan.start, plan.end)):
-        operand_pose = URIRef(operand.uri)
-        pose_relation = em.component_relations.get((operand_pose, "pose"))
-        if pose_relation is None:
-            continue
-        em.coord_selections[
-            CoordSelection(
-                distance_node,
-                URIRef(f"{distance_node}-operand-{index}-selection"),
-                pose_relation,
-                operand_pose,
-                policy,
-                "distance operand: the coordinate the constraint names",
-            )
-        ] = None
+    for operand in (plan.start, plan.end):
+        em.graph.add((distance_node, PROV.wasDerivedFrom, URIRef(operand.uri)))
 
 
 def emit_angle_op(em: Emission, motion, spec: ConstraintSpecification, world_quantities: dict) -> None:

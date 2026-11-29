@@ -55,6 +55,7 @@ from motion_spec_dsl.rdf.emission import (
     Emission,
     add_quantity,
     emit_quantity_kind,
+    emit_quantity_type_kind,
     emit_scalar_quantity,
 )
 from motion_spec_dsl.rdf.expressions import (
@@ -135,13 +136,10 @@ def emit_constraint_tolerance(
         band_node = emit_context_ref_node(em, band, owner, suffix)
     else:
         band_node = owner.derived_uri(suffix)
-        if band_node not in em.emitted_bands:
-            em.emitted_bands.add(band_node)
-            emit_scalar_quantity(
-                em, band_node, band.bare.value, QUDT_KIND_BY_QUANTITY_TYPE[scalar_kind], DSL_UNITS[band.bare.unit].iri
-            )
-            if scalar_kind == QuantityType.Distance:
-                em.graph.add((band_node, RDF.type, GEOM_COORD.LinearDistanceCoordinate))
+        emit_scalar_quantity(em, band_node, band.bare.value, None, DSL_UNITS[band.bare.unit].iri)
+        emit_quantity_type_kind(em, band_node, scalar_kind)
+        if scalar_kind == QuantityType.Distance:
+            em.graph.add((band_node, RDF.type, GEOM_COORD.LinearDistanceCoordinate))
     em.graph.add((node, CSTR_EXT.tolerance, band_node))
 
 
@@ -318,7 +316,7 @@ def context_constraint_node(
     quantity_node = URIRef(f"{spec.uri}/expr-{motion.name}-{spec.name}")
     emit_op_tree(em, tree, motion, quantity_node, quantity_node)
     em.graph.add((quantity_node, RDF.type, QUDT_SCHEMA.Quantity))
-    emit_quantity_kind(em, quantity_node, QUDT_KIND_BY_QUANTITY_TYPE[expr_kind])
+    emit_quantity_type_kind(em, quantity_node, expr_kind)
     em.graph.add((quantity_node, QUDT_SCHEMA.unit, SCALAR_UNIT.get(expr_kind, QUDT_UNIT.UNITLESS)))
     if spec in em.controller_by_spec:
         emit_expression_gradient(em, tree, quantity_node, motion, world_quantities)

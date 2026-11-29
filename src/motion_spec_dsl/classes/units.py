@@ -64,13 +64,16 @@ DSL_UNITS: dict[str, DslUnit] = {
 
 ANGLE_UNITS: tuple[Any, ...] = (DSL_UNITS["rad"].iri, DSL_UNITS["deg"].iri)
 
-QUDT_KIND_BY_QUANTITY_TYPE: dict[QuantityType, Any] = {
+STRUCTURAL_KIND_BY_QUANTITY_TYPE: dict[QuantityType, Any] = {
     QuantityType.Pose: GEOM_REL.Pose,
-    QuantityType.Position: QUDT_KIND.PositionVector,
-    QuantityType.Orientation: QUDT_KIND.PlaneAngle,
     QuantityType.VelocityTwist: GEOM_REL.VelocityTwist,
     QuantityType.AccelerationTwist: GEOM_REL.AccelerationTwist,
     QuantityType.Wrench: RBDYN_ENT.Wrench,
+}
+
+QUDT_KIND_BY_QUANTITY_TYPE: dict[QuantityType, Any] = {
+    QuantityType.Position: QUDT_KIND.PositionVector,
+    QuantityType.Orientation: QUDT_KIND.PlaneAngle,
     QuantityType.Direction: QUDT_KIND.Dimensionless,
     QuantityType.Length: QUDT_KIND.Length,
     QuantityType.Distance: QUDT_KIND.Distance,

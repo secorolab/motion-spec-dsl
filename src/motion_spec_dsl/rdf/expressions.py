@@ -42,7 +42,7 @@ from motion_spec_dsl.rdf.emission import (
     Emission,
     OperandKey,
     add_quantity,
-    emit_quantity_kind,
+    emit_quantity_type_kind,
     emit_scalar_quantity,
 )
 from motion_spec_dsl.rdf.geometry import emit_direction_coordinate, map_view, view_node
@@ -112,7 +112,7 @@ def emit_op_tree(
         emit_op_tree(em, operand, owner, stem, operand_out, child_path)
         quantity_type = infer(operand)
         em.graph.add((operand_out, RDF.type, QUDT_SCHEMA.Quantity))
-        emit_quantity_kind(em, operand_out, QUDT_KIND_BY_QUANTITY_TYPE[quantity_type])
+        emit_quantity_type_kind(em, operand_out, quantity_type)
         em.graph.add((operand_out, QUDT_SCHEMA.unit, SCALAR_UNIT.get(quantity_type, QUDT_UNIT.UNITLESS)))
         operand_nodes.append(operand_out)
     em.graph.add((op_node, RDF.type, OP_TYPES[tree.op]))
@@ -183,9 +183,8 @@ def emit_context_ref_view_node(em: Emission, quantity: ContextQuantity, subspace
     if view_target == node:
         add_quantity(em, node, scalar_kind)
     view = URIRef(f"{quantity.uri}.view-{suffix}")
-    if view not in em.emitted_views:
-        typed = view_type if axis is None or quantity.type not in POSE_KINDS else None
-        map_view(em, view, typed, super_node, view_target, view_subspace, axis)
+    typed = view_type if axis is None or quantity.type not in POSE_KINDS else None
+    map_view(em, view, typed, super_node, view_target, view_subspace, axis)
     if component is not None:
         em.component_views.setdefault(component, view)
         return view
@@ -200,14 +199,11 @@ def emit_context_ref_node(
     SCALAR_KIND types a literal when OWNER is no typed quantity, a motion for a threshold.
     """
     if isinstance(ref.bare, Measure):
-        kind = scalar_kind if scalar_kind is not None else owner.type
-        return emit_scalar_quantity(
-            em,
-            owner.derived_uri(suffix),
-            ref.bare.value,
-            QUDT_KIND_BY_QUANTITY_TYPE[kind],
-            DSL_UNITS[ref.bare.unit].iri,
+        literal_node = emit_scalar_quantity(
+            em, owner.derived_uri(suffix), ref.bare.value, None, DSL_UNITS[ref.bare.unit].iri
         )
+        emit_quantity_type_kind(em, literal_node, scalar_kind if scalar_kind is not None else owner.type)
+        return literal_node
     if isinstance(ref, ContextRef) and ref.expr is not None:
         tree = op_tree(ref.expr)
         if not isinstance(tree, QOpNode):
@@ -216,7 +212,7 @@ def emit_context_ref_node(
         root = owner.derived_uri(suffix)
         emit_op_tree(em, tree, owner, root, root)
         em.graph.add((root, RDF.type, QUDT_SCHEMA.Quantity))
-        emit_quantity_kind(em, root, QUDT_KIND_BY_QUANTITY_TYPE[inferred])
+        emit_quantity_type_kind(em, root, inferred)
         em.graph.add((root, QUDT_SCHEMA.unit, SCALAR_UNIT.get(inferred, QUDT_UNIT.UNITLESS)))
         return root
     # a world quantity read through a reference value's single leaf, its selector kept

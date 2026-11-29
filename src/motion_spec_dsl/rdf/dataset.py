@@ -37,7 +37,7 @@ from motion_spec_dsl.rdf.execution import (
     emit_ros_standing_publisher,
     emit_ros_subscription,
 )
-from motion_spec_dsl.rdf.geometry import emit_coord_selections
+from motion_spec_dsl.rdf.geometry import emit_coord_policies
 from motion_spec_dsl.rdf.handlers import emit_constraint_handler
 from motion_spec_dsl.rdf.plans import derived_scalar_quantity, derived_scalar_spec
 from motion_spec_dsl.rdf.quantities import (
@@ -160,6 +160,6 @@ def create_motion_spec_model_graph(model: Model, graph: Graph) -> Graph:
         em.graph.add((copy_op, ALGO_EXT["in"], scalar))
         em.graph.add((copy_op, ALGO_EXT["in"], zero))
         em.graph.add((copy_op, ALGO_EXT.out, declared_node))
-    # last: a selection lists every coordinate over its relation
-    emit_coord_selections(em)
+    # last: a policy is declared only on a relation pooling several coordinates
+    emit_coord_policies(em)
     return graph

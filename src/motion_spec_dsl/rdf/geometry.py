@@ -8,8 +8,15 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from rdf_utils.models.prov import get_py_pkg_info
+from rdf_utils.models.python import (
+    URI_PY_PRED_ATTR_NAME,
+    URI_PY_PRED_MODULE_NAME,
+    URI_PY_TYPE_MODULE_ATTR,
+)
 from rdf_utils.models.vocab import (
     URI_GEOM_PRED_AXES_SEQ,
+    URI_GEOM_PRED_HAS_COORD_POLICY,
     URI_GEOM_PRED_OF,
     URI_GEOM_PRED_OF_ORIENT,
     URI_GEOM_PRED_OF_POSITION,
@@ -28,8 +35,8 @@ from rdf_utils.models.vocab import (
 )
 from rdf_utils.namespace import NS_MM_GEOM_REL, NS_MM_QUDT_QTY
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
-from rdflib.namespace import PROV, RDF, RDFS, XSD
-from rdflib.term import BNode, Literal, Node, URIRef
+from rdflib.namespace import RDF, XSD
+from rdflib.term import Literal, Node, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
@@ -49,9 +56,9 @@ from motion_spec_dsl.classes.context import (
 )
 from motion_spec_dsl.classes.coordinates import const_value
 from motion_spec_dsl.classes.units import DSL_UNITS
+from motion_spec_dsl.policies import own_coordinate
 from motion_spec_dsl.rdf.common import norm_id, scalar_id
 from motion_spec_dsl.rdf.emission import (
-    CoordSelection,
     Emission,
     add_quantity,
     emit_scalar_quantity,
@@ -118,7 +125,8 @@ def emit_geom_relation(
     em.graph.add((coord_node, RDF.type, ref_type))
     em.graph.add((coord_node, RDF.type, coord_type))
     em.graph.add((coord_node, of_pred, rel_node))
-    em.relation_coordinates.setdefault(rel_node, {})[coord_node] = None
+    if domain != "pose":
+        em.relation_coordinates.setdefault(rel_node, set()).add(coord_node)
     if as_seen_by is not None:
         em.graph.add((coord_node, URI_GEOM_PRED_SEEN_BY, as_seen_by))
     em.component_relations[(coord_node, domain)] = rel_node
@@ -273,45 +281,18 @@ def emit_wrench_coordinate(
     return relation
 
 
-def emit_coord_selections(em: Emission) -> None:
-    """Every recorded coordinate choice as PROV, once all coordinates are emitted: the activity
-    used the relation and every coordinate over it; the chosen one is its qualified usage, a
-    selection generates nothing, and the node it chose for was influenced by it."""
-    graph = em.graph
-    for selected_for, activity, relation, chosen, policy, policy_label in em.coord_selections:
-        graph.add((selected_for, PROV.wasInfluencedBy, activity))
-        graph.add((activity, RDF.type, PROV.Activity))
-        graph.add((relation, RDF.type, PROV.Entity))
-        graph.add((activity, PROV.used, relation))
-        for candidate in em.relation_coordinates[relation]:
-            graph.add((candidate, RDF.type, PROV.Entity))
-            graph.add((activity, PROV.used, candidate))
-        graph.add((activity, PROV.wasAssociatedWith, policy))
-        graph.add((policy, RDF.type, PROV.SoftwareAgent))
-        graph.add((policy, RDF.type, PROV.Agent))
-        graph.add((policy, RDFS.label, Literal(policy_label)))
-        usage = BNode()
-        graph.add((activity, PROV.qualifiedUsage, usage))
-        graph.add((usage, RDF.type, PROV.Usage))
-        graph.add((usage, PROV.entity, chosen))
-
-
-def record_pose_component(em: Emission, pose_node: URIRef, component: str, coordinate: URIRef) -> None:
-    """Record which position or orientation coordinate a pose is built from.
-
-    The pooled relation is shared by every pose over the same frames; the DSL knows which
-    coordinate is this pose's, so it records it rather than leaving it to be guessed by name.
-    """
-    em.coord_selections[
-        CoordSelection(
-            pose_node,
-            URIRef(f"{pose_node}-{component}-selection"),
-            em.component_relations[(coordinate, component)],
-            coordinate,
-            URIRef(f"{pose_node}-{component}-selection-policy"),
-            "authored pose component",
-        )
-    ] = None
+def emit_coord_policies(em: Emission) -> None:
+    """Declare `own_coordinate` on every position and orientation relation pooling several
+    coordinates, once all coordinates are emitted: each pose coordinate names its own."""
+    pooled = [relation for relation, coordinates in em.relation_coordinates.items() if len(coordinates) > 1]
+    if not pooled:
+        return
+    policy = URIRef(f"{get_py_pkg_info('motion_spec_dsl').purl}#{own_coordinate.__module__}.{own_coordinate.__name__}")
+    em.graph.add((policy, RDF.type, URI_PY_TYPE_MODULE_ATTR))
+    em.graph.add((policy, URI_PY_PRED_MODULE_NAME, Literal(own_coordinate.__module__)))
+    em.graph.add((policy, URI_PY_PRED_ATTR_NAME, Literal(own_coordinate.__name__)))
+    for relation in pooled:
+        em.graph.add((relation, URI_GEOM_PRED_HAS_COORD_POLICY, policy))
 
 
 def emit_angle_normalization(em: Emission, owner_node: URIRef, angle_range, owner, name: str) -> None:
@@ -338,8 +319,6 @@ def map_view(
 ) -> None:
     """The map:View exposing SUPEROBJECT's SUBSPACE (and AXIS) as SUBOBJECT."""
     em.graph.add((view_uri, RDF.type, MAP.View))
-    # remembered, so no emitter queries the graph for it
-    em.emitted_views.add(view_uri)
     if view_type is not None:
         em.graph.add((view_uri, RDF.type, view_type))
     em.graph.add((view_uri, MAP.superobject, superobject))
@@ -350,24 +329,19 @@ def map_view(
         em.graph.add((view_uri, MAP.axis, MAP[axis]))
 
 
-def register_pose_part_view(
-    em: Emission, scalar_uri: URIRef, quantity: WorldQuantity, part: str, owner
-) -> URIRef:
+def register_pose_part_view(em: Emission, quantity: WorldQuantity, part: str, owner) -> URIRef:
     """Expose a pose's whole position or orientation through its coordinate view, and return that view."""
     pose_node = URIRef(quantity.uri)
-    if scalar_uri not in em.emitted_pose_parts:
-        em.emitted_pose_parts.add(scalar_uri)
-        view_uri = quantity.derived_uri(f"view-{scalar_id(quantity, part, None)}")
-        if view_uri not in em.emitted_views:
-            map_view(
-                em,
-                view_uri,
-                MAP_EXT.PoseCoordinateView,
-                pose_node,
-                em.component_relations[(pose_node, part)],
-                MAP_EXT[part],
-            )
-        em.component_views.setdefault((pose_node, part), view_uri)
+    view_uri = quantity.derived_uri(f"view-{scalar_id(quantity, part, None)}")
+    map_view(
+        em,
+        view_uri,
+        MAP_EXT.PoseCoordinateView,
+        pose_node,
+        em.component_relations[(pose_node, part)],
+        MAP_EXT[part],
+    )
+    em.component_views.setdefault((pose_node, part), view_uri)
     # the view a constraint operand names, never the pooled relation
     return em.component_views[(pose_node, part)]
 
@@ -389,8 +363,7 @@ def register_world_component_view(
         )
     add_quantity(em, scalar_uri, scalar_type(quantity, mapped_subspace, axis))
     view_uri = quantity.derived_uri(f"view-{scalar_id(quantity, mapped_subspace, axis)}")
-    if view_uri not in em.emitted_views:
-        map_view(em, view_uri, world_view.view_type, URIRef(quantity.uri), scalar_uri, MAP[world_view.subspace], axis)
+    map_view(em, view_uri, world_view.view_type, URIRef(quantity.uri), scalar_uri, MAP[world_view.subspace], axis)
 
 
 def norm_view_node(em: Emission, view: View, owner) -> URIRef:
@@ -412,26 +385,23 @@ def norm_view_node(em: Emission, view: View, owner) -> URIRef:
         norm_uri = quantity.derived_uri(norm_scalar_id)
         add_quantity(em, norm_uri, NORM_SCALAR_TYPES[scalar_type(quantity, mapped_subspace, None)])
         distance_op = quantity.derived_uri(f"compute-{norm_scalar_id}")
-        if distance_op not in em.emitted_norm_ops:
-            em.emitted_norm_ops.add(distance_op)
-            pose_node = URIRef(quantity.uri)
-            em.graph.add((distance_op, RDF.type, GEOM_OP.PoseToLinearDistance))
-            em.graph.add((distance_op, GEOM_OP.pose, pose_node))
-            em.graph.add((distance_op, GEOM_OP.distance, norm_uri))
-            direction_node = quantity.derived_uri(f"{norm_scalar_id}-direction")
-            emit_direction_coordinate(em, direction_node, URIRef(geo_prop(quantity.props, "wrt")))
-            direction_op = quantity.derived_uri(f"compute-{norm_scalar_id}-direction")
-            em.graph.add((direction_op, RDF.type, GEOM_OP.PoseToDirection))
-            em.graph.add((direction_op, GEOM_OP.pose, pose_node))
-            em.graph.add((direction_op, GEOM_OP.direction, direction_node))
-            em.norm_directions[norm_uri] = direction_node
+        pose_node = URIRef(quantity.uri)
+        em.graph.add((distance_op, RDF.type, GEOM_OP.PoseToLinearDistance))
+        em.graph.add((distance_op, GEOM_OP.pose, pose_node))
+        em.graph.add((distance_op, GEOM_OP.distance, norm_uri))
+        direction_node = quantity.derived_uri(f"{norm_scalar_id}-direction")
+        emit_direction_coordinate(em, direction_node, URIRef(geo_prop(quantity.props, "wrt")))
+        direction_op = quantity.derived_uri(f"compute-{norm_scalar_id}-direction")
+        em.graph.add((direction_op, RDF.type, GEOM_OP.PoseToDirection))
+        em.graph.add((direction_op, GEOM_OP.pose, pose_node))
+        em.graph.add((direction_op, GEOM_OP.direction, direction_node))
+        em.norm_directions[norm_uri] = direction_node
         return norm_uri
-    vector_uri = quantity.derived_uri(scalar_id(quantity, mapped_subspace, None))
     if quantity.type == WorldQuantityType.Pose:
-        in_node = register_pose_part_view(em, vector_uri, quantity, "position", owner)
+        in_node = register_pose_part_view(em, quantity, "position", owner)
     else:
-        register_world_component_view(em, vector_uri, quantity, mapped_subspace, None, owner)
-        in_node = vector_uri
+        in_node = quantity.derived_uri(scalar_id(quantity, mapped_subspace, None))
+        register_world_component_view(em, in_node, quantity, mapped_subspace, None, owner)
     across = view.norm.across.quantity if view.norm.across is not None else None
     if isinstance(across, ContextQuantity):
         across = across.resolved
@@ -505,12 +475,12 @@ def view_node(em: Emission, view: Any, owner) -> URIRef:
     if is_pose and mapped_subspace in {"distance", "rotation"} and axis is not None:
         view_uri = quantity.derived_uri(f"view-{scalar_id(quantity, mapped_subspace, axis)}")
         pose_view = WORLD_SPECS[WorldQuantityType.Pose].views.get(mapped_subspace)
-        if view_uri not in em.emitted_views and pose_view is not None:
+        if pose_view is not None:
             add_quantity(em, scalar_uri, scalar_type(quantity, mapped_subspace, axis))
             map_subspace = MAP_EXT.orientation if pose_view.subspace == "rotation" else MAP_EXT.position
             map_view(em, view_uri, None, URIRef(quantity.uri), scalar_uri, map_subspace, axis)
     elif is_pose and axis is None and mapped_subspace in POSE_PART_OF_SUBSPACE:
-        return register_pose_part_view(em, scalar_uri, quantity, POSE_PART_OF_SUBSPACE[mapped_subspace], owner)
+        return register_pose_part_view(em, quantity, POSE_PART_OF_SUBSPACE[mapped_subspace], owner)
     elif axis is not None or (quantity.type == WorldQuantityType.Wrench and mapped_subspace in {"force", "torque"}):
         register_world_component_view(em, scalar_uri, quantity, mapped_subspace, axis, owner)
     return scalar_uri

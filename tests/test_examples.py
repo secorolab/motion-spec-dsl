@@ -9,6 +9,7 @@ import pytest
 import rdflib
 from coord_dsl.rdf.fsm import get_fsm_graph
 from rdf_utils.constraints import check_shacl_constraints
+from rdf_utils.resolver import install_resolver
 from scene_dsl.rdf.scenex import create_scenex_model_graph
 
 from motion_spec_dsl.gens import generate
@@ -41,4 +42,5 @@ def test_an_example_generates_a_conforming_graph(robmot: Path, tmp_path: Path) -
             named += graph
 
     shapes = {str(o) for _, _, o, _ in dataset.quads((None, APP["constraints"], None, None))}
+    install_resolver()
     check_shacl_constraints(dataset, dict.fromkeys(shapes, "turtle"))

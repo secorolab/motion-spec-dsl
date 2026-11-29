@@ -37,8 +37,8 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityType,
 )
 from motion_spec_dsl.classes.motion_spec import ContextSpec, Model, ToleranceDefaults
-from motion_spec_dsl.classes.units import QUDT_KIND_BY_QUANTITY_TYPE
-from motion_spec_dsl.rdf.model import GRAPH_BINDINGS, QKIND_PREFIXES, SCALAR_UNIT
+from motion_spec_dsl.classes.units import QUDT_KIND_BY_QUANTITY_TYPE, STRUCTURAL_KIND_BY_QUANTITY_TYPE
+from motion_spec_dsl.rdf.model import GRAPH_BINDINGS, SCALAR_UNIT
 from motion_spec_dsl.vocab import GEOM_COORD, GEOM_ENT, QUDT_QKIND, QUDT_SCHEMA
 
 
@@ -48,18 +48,6 @@ class DerivedScalarDeclaration(NamedTuple):
     declaration: ContextQuantity
     node: URIRef
     world_quantities: WorldQuantities
-
-
-class CoordSelection(NamedTuple):
-    """A recorded choice of one coordinate over a pooled relation, written once every
-    coordinate is."""
-
-    selected_for: URIRef
-    activity: URIRef
-    relation: URIRef
-    chosen: URIRef
-    policy: URIRef
-    policy_label: str
 
 
 class OperandKey(NamedTuple):
@@ -173,8 +161,8 @@ class Emission:
                     self.profiled_controller_by_spec[spec] = controller
                 driven_quantity = spec.view.quantity
                 self.driven_quantities.add(driven_quantity.resolved if isinstance(driven_quantity, ContextQuantity) else driven_quantity)
-        self.relation_coordinates: dict[URIRef, dict[URIRef, None]] = {}
-        self.coord_selections: dict[CoordSelection, None] = {}
+        # position and orientation relations only: a pose relation's coordinates need no policy
+        self.relation_coordinates: dict[URIRef, set[URIRef]] = {}
         # controllers name it before the solver is emitted
         self.solver_nodes: dict[tuple[ConstraintHandler, Any], URIRef] = {
             (handler, item.resolved): handler.derived_uri(f"{item.resolved.name}-{handler.name}")
@@ -182,8 +170,6 @@ class Emission:
             for item in handler.solvers
         }
         self.expression_plans: dict[URIRef, Any] = {}
-        self.emitted_bands: set[URIRef] = set()
-        self.emitted_distance_ops: set[str] = set()
         self.emitted_angle_ops: dict[str, URIRef | None] = {}
         self.emitted_geometric_distance_ops: dict[str, URIRef] = {}
         # the gradient a constraint's scalar is driven along: a force's line of action, a moment's axis
@@ -191,8 +177,6 @@ class Emission:
         self.emitted_norm_ops: set[URIRef] = set()
         # by norm scalar: the direction a pose position's distance grows along
         self.norm_directions: dict[URIRef, URIRef] = {}
-        self.emitted_views: set[URIRef] = set()
-        self.emitted_pose_parts: set[URIRef] = set()
         self.pose_parts: dict[tuple[URIRef, str], URIRef] = {}
         self.path_references: dict[Any, URIRef] = {}
         self.followed_paths: dict[Any, tuple[URIRef, URIRef]] = {}
@@ -204,11 +188,22 @@ class Emission:
 
 
 def emit_quantity_kind(em: Emission, node: URIRef, qkind: URIRef) -> None:
-    """Link NODE's kind; a structural kind is a class too, a QUDT kind an individual."""
+    """Link NODE's QUDT kind, an individual."""
     # angle shapes check kinds with sh:class
-    if not str(qkind).startswith(QKIND_PREFIXES) or qkind == QUDT_QKIND.PlaneAngle:
+    if qkind == QUDT_QKIND.PlaneAngle:
         em.graph.add((node, RDF.type, qkind))
     em.graph.add((node, QUDT_SCHEMA.hasQuantityKind, qkind))
+
+
+def emit_quantity_type_kind(em: Emission, node: URIRef, quantity_type: Any) -> None:
+    """Link NODE's kind for QUANTITY_TYPE: a composite's structural kind, a class NODE is an
+    instance of too, else its QUDT kind."""
+    structural_kind = STRUCTURAL_KIND_BY_QUANTITY_TYPE.get(quantity_type)
+    if structural_kind is None:
+        emit_quantity_kind(em, node, QUDT_KIND_BY_QUANTITY_TYPE[quantity_type])
+        return
+    em.graph.add((node, RDF.type, structural_kind))
+    em.graph.add((node, QUDT_SCHEMA.hasQuantityKind, structural_kind))
 
 
 def emit_scalar_quantity(
@@ -224,14 +219,17 @@ def emit_scalar_quantity(
 
 
 def add_quantity(em: Emission, node: URIRef, scalar_type: Any, qkind: URIRef | None = None) -> None:
-    """Type NODE as a quantity of SCALAR_TYPE, with its kind (QKIND if given) and canonical unit."""
-    qkind = qkind or QUDT_KIND_BY_QUANTITY_TYPE[scalar_type]
+    """Type NODE as a quantity of SCALAR_TYPE, with its kind (QKIND, a QUDT kind, if given) and
+    canonical unit."""
     em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
     if scalar_type == QuantityType.Distance:
         em.graph.add((node, RDF.type, GEOM_COORD.LinearDistanceCoordinate))
     if scalar_type == QuantityType.Vector:
         em.graph.add((node, RDF.type, GEOM_ENT.Vector))
-    emit_quantity_kind(em, node, qkind)
+    if qkind is None:
+        emit_quantity_type_kind(em, node, scalar_type)
+    else:
+        emit_quantity_kind(em, node, qkind)
     em.graph.add((node, QUDT_SCHEMA.unit, SCALAR_UNIT.get(scalar_type, QUDT_UNIT.UNITLESS)))
 
 

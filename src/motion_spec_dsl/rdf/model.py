@@ -199,9 +199,6 @@ CONSTRAINT_TYPE_OVERRIDE: dict[Any, tuple[Any, str]] = {
     QuantityType.Orientation: (CSTR_EXT, "OrientationConstraint"),
 }
 
-# quantity kinds are individuals, not classes
-QKIND_PREFIXES = (str(QUDT_QKIND), str(QKIND_EXT))
-
 GRAPH_BINDINGS: tuple[tuple[str, Any], ...] = (
     ("algo-ext", ALGO_EXT),
     ("application", APP),

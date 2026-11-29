@@ -5,10 +5,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import re
 from pathlib import Path
 
 from rdf_utils import DatasetFormat
@@ -30,41 +28,10 @@ from motion_spec_dsl.vocab import APP, SHAPES
 
 log = logging.getLogger(__name__)
 
-ANSI = re.compile("\x1b\\[[0-9;]*m")
-
-# "warning" is wider than the level column
-LEVEL_NAMES = {"WARNING": "warn", "CRITICAL": "error"}
-
-
-class LevelNameFilter(logging.Filter):
-    """Gives each record the caller's word for its level, as the caller writes it."""
-
-    def __init__(self, labels: dict[str, str]) -> None:
-        super().__init__()
-        self.labels = labels
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        level = LEVEL_NAMES.get(record.levelname, record.levelname.lower())
-        record.levelname = self.labels.get(level, level)
-        return True
-
 
 def gen_graph(metamodel, model, output_path, overwrite, debug, **kwargs) -> None:
     """textx generator: write the model's document in `format`, JSON-LD by default."""
     del metamodel, overwrite, debug
-    # textx runs this in its own process with a bare root logger
-    pattern = os.environ.get("MOTION_SPEC_LOG_FORMAT")
-    if pattern and not any(isinstance(h, logging.StreamHandler) for h in log.handlers):
-        handler = logging.StreamHandler()
-        labels = json.loads(os.environ.get("MOTION_SPEC_LOG_LEVELS") or "{}")
-        if not handler.stream.isatty():
-            pattern = ANSI.sub("", pattern)
-            labels = {level: ANSI.sub("", label) for level, label in labels.items()}
-        handler.setFormatter(logging.Formatter(pattern, datefmt=os.environ.get("MOTION_SPEC_LOG_DATEFMT") or None))
-        handler.addFilter(LevelNameFilter(labels))
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-        log.propagate = False
     output_dir = Path(output_path) if output_path else Path(model._tx_filename).parent
     dataset_format = DatasetFormat(kwargs.get("format", DatasetFormat.JSON_LD))
     install_resolver()

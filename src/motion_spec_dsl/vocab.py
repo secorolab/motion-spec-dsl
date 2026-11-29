@@ -56,17 +56,9 @@ class APP(DefinedNamespace):
 class ENV(DefinedNamespace):
     Object: URIRef
     Workspace: URIRef
-    ModelledObject: URIRef
-    ObjectModel: URIRef
     RigidObject: URIRef
 
-    _extras = [
-        "of-object",
-        "has-object",
-        "of-workspace",
-        "has-workspace",
-        "has-object-model",
-    ]
+    _extras = ["has-object"]
 
     _NS = NS_MM_ENV
 
@@ -80,11 +72,7 @@ class EXEC(DefinedNamespace):
     tick: URIRef
 
     _extras = [
-        "has-mapping",
         "maps",
-        "has-body",
-        "has-kinematic-tree",
-        "model-entity",
         "runs-scene",
         "timestep",
     ]
@@ -96,16 +84,10 @@ class EL(DefinedNamespace):
     EventLoop: URIRef
     Event: URIRef
     Flag: URIRef
-    EventReaction: URIRef
-    FlagReaction: URIRef
 
     _extras = [
         "has-event",
-        "ref-event",
         "has-flag",
-        "ref-flag",
-        "has-evt-reaction",
-        "has-flg-reaction",
     ]
 
     _NS = NS_MM_EL
@@ -129,9 +111,6 @@ class GEOM_ENT(DefinedNamespace):
 
 class KC(DefinedNamespace):
     Joint: URIRef
-    RevoluteJoint: URIRef
-
-    _extras = ["between-attachments"]
 
     _NS = NS_MM_KC
 
@@ -140,7 +119,6 @@ class KC_STAT(DefinedNamespace):
     JointReference: URIRef
     JointPositionCoordinate: URIRef
     JointVelocityCoordinate: URIRef
-    JointAccelerationCoordinate: URIRef
     JointForceCoordinate: URIRef
     JointForce: URIRef
 
@@ -165,10 +143,9 @@ class KC_OP_EXT(DefinedNamespace):
 
 class AGN(DefinedNamespace):
     Agent: URIRef
-    AgentModel: URIRef
     ModelledAgent: URIRef
 
-    _extras = ["of-agent", "has-agent", "has-agent-model"]
+    _extras = ["of-agent"]
 
     _NS = Namespace(f"{URI_SECORO_MM}/agent#")
 
@@ -205,7 +182,6 @@ class QUDT_QKIND(DefinedNamespace):
 
 
 class GEOM_REL(DefinedNamespace):
-    LinearDistance: URIRef
     PointToPointDistance: URIRef
     Orientation: URIRef
     Pose: URIRef
@@ -247,22 +223,15 @@ class GEOM_COORD(DefinedNamespace):
     gamma: URIRef
 
     _extras = [
-        "of-pose",
-        "of-position",
-        "of-orientation",
-        "of-velocity",
-        "of-acceleration",
         "as-seen-by",
-        "direction-cosine-x",
-        "direction-cosine-y",
-        "direction-cosine-z",
-        "axes-sequence",
         "angular-velocity",
         "linear-velocity",
         "angular-acceleration",
         "linear-acceleration",
         "linear",
         "angular",
+        "has-position-coordinate",
+        "has-orientation-coordinate",
     ]
 
     _NS = NS_MM_GEOM_COORD
@@ -270,12 +239,8 @@ class GEOM_COORD(DefinedNamespace):
 
 class GEOM_OP(DefinedNamespace):
     RotateDirectionDistalToProximalWithPose: URIRef
-    AddVelocityTwist: URIRef
-    AddAccelerationTwist: URIRef
     ComposePose: URIRef
-    TransformVelocityTwistToDistal: URIRef
     RotateVelocityTwistToProximalWithPose: URIRef
-    TransformAccelerationTwistToDistal: URIRef
     PoseToAngleAroundAxis: URIRef
     PoseToLinearDistance: URIRef
     PoseToDirection: URIRef
@@ -297,7 +262,7 @@ class GEOM_OP(DefinedNamespace):
     y: URIRef
     z: URIRef
 
-    _extras = ["from", "absolute-velocity", "relative-velocity", "from-directions", "in"]
+    _extras = ["from", "from-directions", "in"]
 
     _NS = Namespace(f"{URI_CR2B_MM}/geometry/spatial-operators#")
 
@@ -309,7 +274,6 @@ class GEOM_REL_EXT(DefinedNamespace):
     PointLineDistance: URIRef
     LineLineDistance: URIRef
 
-    AngularDistance: URIRef
     DirectionDirectionAngularDistance: URIRef
     DirectionPlaneAngularDistance: URIRef
     PlanePlaneAngularDistance: URIRef
@@ -330,7 +294,6 @@ class GEOM_EXT(DefinedNamespace):
 class GEOM_OP_EXT(DefinedNamespace):
     ComposeOrientation: URIRef
     PoseDiffEvaluator: URIRef
-    PoseToAngularDistance: URIRef
     RotationVectorFromDirections: URIRef
     AngleGradientFromDirections: URIRef
     DirectionPlaneToAngularDistance: URIRef
@@ -369,7 +332,7 @@ class RBDYN_ENT(DefinedNamespace):
     Mass: URIRef
     mass: URIRef
 
-    _extras = ["reference-point", "acts-on", "of-body"]
+    _extras = ["reference-point", "acts-on"]
 
     _NS = NS_MM_DYN_ENT
 
@@ -515,12 +478,10 @@ class CSTR(DefinedNamespace):
 
 
 class CSTR_EXT(DefinedNamespace):
-    ConstraintExpression: URIRef
     ConstraintConjunction: URIRef
     ConstraintDisjunction: URIRef
     OutsideConstraint: URIRef
     AngleConstraint: URIRef
-    AngularDistanceConstraint: URIRef
     OrientationConstraint: URIRef
     TimeConstraint: URIRef
     ElapsedDurationCoordinate: URIRef
@@ -580,7 +541,6 @@ class GEOM_PATH(DefinedNamespace):
 class CSTR_HDL(DefinedNamespace):
     ConstraintHandler: URIRef
     ConstraintEvaluator: URIRef
-    AssignmentEvaluator: URIRef
     ErrorEvaluator: URIRef
     Controller: URIRef
     ProportionalIntegralDerivative: URIRef
@@ -646,7 +606,6 @@ class SLV(DefinedNamespace):
     JointForceSpecification: URIRef
     AccelerationConstraint: URIRef
     AxisAligned: URIRef
-    PrioritizationLevel: URIRef
     AccelerationConstrainedHybridDynamicsAlgorithm: URIRef
     RecursiveNewtonEulerAlgorithm: URIRef
 
@@ -673,7 +632,6 @@ class SLV(DefinedNamespace):
         "angular-acceleration",
         "linear-acceleration",
         "attached-to",
-        "prioritization-hierarchy",
     ]
 
     _NS = Namespace(f"{URI_CR2B_MM}/task/solver-specification#")

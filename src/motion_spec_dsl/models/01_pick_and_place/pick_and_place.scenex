@@ -4,6 +4,16 @@ import "../common/kinova_ft_2f85.scenex"
 
 ns pps_mjc = "https://secorolab.github.io/models/scenes/pick-and-place-mjc/"
 
+// Where the cube starts, drawn once per run: within 0.028 m of the pick spot, inside the 0.05 m
+// the object-at-pick criterion allows.
+distrib (ns=pps_mjc) cube-start {
+    uniform {
+        dimension: 3
+        lower: (0.48, -0.02, 0.759)
+        upper: (0.52, 0.02, 0.761)
+    }
+}
+
 // The arm on its table, as common/table_arm.scenex has it, plus where the cube rests before the
 // pick and after the place: the spots the acceptance criteria hold the cube to.
 ktree (ns=pps_mjc) world_tree {
@@ -80,7 +90,7 @@ scene inst (ns=pps_mjc) pick_and_place_scene_mjc {
             frame cube_origin {
                 pose cube_in_world {
                     wrt: <world_tree.world_body.world>
-                    xyz: (0.50, 0.0, 0.76) m
+                    xyz: sample <cube-start> m
                     orientation: euler { axes: xyz extrinsic angles: (0, 0, 0) unit: deg }
                 }
             }
