@@ -10,13 +10,12 @@ from motion_spec_dsl.classes.common import NamedNamespaceObject
 
 
 class RosActionServerDecl(NamedNamespaceObject):
-    """A served ROS action: where goals arrive, and the event an accepted goal produces."""
+    """A served ROS action: where goals arrive, and the action type they carry."""
 
-    def __init__(self, parent, name, channel_name, type_name, goal_event) -> None:
+    def __init__(self, parent, name, channel_name, type_name) -> None:
         super().__init__(parent=parent, name=name)
         self.channel_name = channel_name
         self.type_name = type_name
-        self.goal_event = goal_event
 
 
 class RosSubscriptionDecl(NamedNamespaceObject):

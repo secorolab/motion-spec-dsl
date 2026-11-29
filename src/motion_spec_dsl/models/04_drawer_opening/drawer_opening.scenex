@@ -22,11 +22,11 @@ ktree (ns=dro_mjc) arm1_tree {
         }
         fixed gripper_on_ft {
             parent: <ft_tree.wrist_ft_body.wrist_ft_mount>
-            child: <gripper1.g_base_mount.g_mount_interface>
+            child: <gripper1.base_mount.mount_interface>
         }
         serial {
             root: <kinova1.base_link.base_link_origin>
-            tip: <gripper1.g_base.g_pinch>
+            tip: <gripper1.base.pinch>
         }
     }
 }
@@ -207,7 +207,7 @@ scene inst (ns=dro_mjc) drawer_opening_scene_mjc {
 
     obj <ws_objects.table> {
         model table-mjc as mjcf { sys path = 'table_low_friction.xml'
-            map body <world_tree.table> to "table"
+            map body <world_tree.table> to "root"
         }
     }
 

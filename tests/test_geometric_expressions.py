@@ -22,13 +22,13 @@ from motion_spec_dsl.vocab import (
 )
 
 PRIMITIVES = (
-    ",\n        direction tool-up { as-seen-by: <gripper.g_base.g_pinch> } = (0, 0, -1)"
+    ",\n        direction tool-up { as-seen-by: <gripper.base.pinch> } = (0, 0, -1)"
     ",\n        direction base-up { as-seen-by: <kinova.base_link.base_link_origin> } = (0, 0, 1)"
-    ",\n        direction wall-normal { as-seen-by: <gripper.g_base.g_pinch> } = (1, 0, 0)"
-    ",\n        plane wall { of: <gripper.g_base.g_pinch>, normal: <shared.spec.wall-normal> }"
+    ",\n        direction wall-normal { as-seen-by: <gripper.base.pinch> } = (1, 0, 0)"
+    ",\n        plane wall { of: <gripper.base.pinch>, normal: <shared.spec.wall-normal> }"
     ",\n        angle align-band = 0.05 rad"
     ",\n        direction rail-a-axis { as-seen-by: <kinova.base_link.base_link_origin> } = (1, 0, 0)"
-    ",\n        line rail-a { of: <gripper.g_base.g_pinch>, along: <shared.spec.rail-a-axis> }"
+    ",\n        line rail-a { of: <gripper.base.pinch>, along: <shared.spec.rail-a-axis> }"
     ",\n        direction rail-b-axis { as-seen-by: <kinova.base_link.base_link_origin> } = (0, 1, 0)"
     ",\n        line rail-b { of: <table.table_top>, along: <shared.spec.rail-b-axis> }"
 ) + TABLE_PLANE
@@ -42,7 +42,7 @@ HELD = (
 ALIGN = "angle between <shared.spec.tool-up> and <shared.spec.base-up>"
 IMPEDANCE = (
     "impedance ctrl-held { constraint: <home.held>, stiffness: 40, damping: 8 }"
-    " apply at <gripper.g_base>"
+    " apply at <gripper.base>"
 )
 PID = "pid ctrl-held { constraint: <home.held>, Kp: 100, Ki: 0, Kd: 0, decay: 0 }"
 ORIENTATION = "equal to <spec.home-pose>.orientation within <shared.spec.align-band>"
@@ -166,7 +166,7 @@ def test_an_impedance_commands_the_wrench_its_subspace_takes(view, relation, mom
     [
         pytest.param(
             "distance of <shared.world.pose-ee-base> from <shared.spec.table> greater than 0.05 m",
-            f"{PID} as force apply at <gripper.g_base>",
+            f"{PID} as force apply at <gripper.base>",
             GEOM_OP_EXT.PointPlaneToLinearDistance,
             RBDYN_OP.WrenchFromPositionDirectionAndMagnitude,
             id="force_along_point_plane_distance",

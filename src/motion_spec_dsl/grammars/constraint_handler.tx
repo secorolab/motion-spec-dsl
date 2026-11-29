@@ -58,7 +58,7 @@ SolverItem: SolverAlias | SolverEntry ;
 SolverAlias: (name=IRI_TRUNK ":")? "<" ref=SolverRef ">" ;
 
 MonitorEntry:
-    name=IRI_TRUNK ":" "monitor" ( message=MessageMonitorRef | "<" constraint=MonitorTarget ">" ) "{"
+    name=IRI_TRUNK ":" "monitor" ( message=MessageMonitorRef | goal=GoalMonitorRef | "<" constraint=MonitorTarget ">" ) "{"
         states*=MonitorStateBlock[","] ","?
     "}"
 ;
@@ -94,11 +94,7 @@ RosSubscriptionDecl:
 
 CameraTargetRef: "<" ref=[scene.CameraSensorSpec|FQN] ">" ;
 
-RosActionServerDecl:
-    name=IRI_TRUNK ":" "action" channel_name=STRING "type" type_name=STRING "{"
-        "on-goal" ":" "produce" "event" goal_event=EventName ","?
-    "}"
-;
+RosActionServerDecl: name=IRI_TRUNK ":" "action" channel_name=STRING "type" type_name=STRING ;
 
 ControllerEntry:
     (
@@ -142,6 +138,7 @@ JointGains: value=ConstExpr | "{" joints+=JointGain[","] "}" ;
 JointGain: "<" joint=[scene.RevoluteJoint|FQN] ">" ":" value=ConstExpr ;
 MonitorTarget: UntilMonitorRef | WhenMonitorRef | ConstraintRef ;
 MessageMonitorRef: "<" topic=[RosSubscriptionDecl|FQN] ">" "where" path+=ID['.'] "=" value=RosMatchValue ;
+GoalMonitorRef: "<" server=[RosActionServerDecl|FQN] ">" "on" "goal" ;
 RosMatchValue: value=RosFieldValue | "<" ns=[NamespaceDeclare|IRI_TRUNK] "." name=IRI_TRUNK ">" ;
 UntilMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "until" ;
 WhenMonitorRef: motion=[GuardedMotion|IRI_TRUNK] "." "when" ;

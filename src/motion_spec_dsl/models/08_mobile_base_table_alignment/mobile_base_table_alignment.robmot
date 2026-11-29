@@ -136,9 +136,7 @@ ros (ns=app) {
         scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        align-bhv: action "/bdd/align_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        align-bhv: action "/bdd/align_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses> with {
@@ -265,6 +263,11 @@ constraint-handler (ns=app) handler-align {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.align-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
     controllers {
         pid ctrl-wait-left-hold-pos  { constraint: <wait.left-hold-pos>,  measured-derivative: <shared.world.twist-left-ee-base>.linvel,  Kp: 9000, Ki: 1200, Kd: 280, decay: 0.99 } via <handler-align.left-arm-solver>,
         pid ctrl-wait-left-hold-ori  { constraint: <wait.left-hold-ori>,  measured-derivative: <shared.world.twist-left-ee-base>.angvel,  Kp: 4000, Ki: 600,  Kd: 500, decay: 0.99 } via <handler-align.left-arm-solver>,

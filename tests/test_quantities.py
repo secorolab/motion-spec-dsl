@@ -48,7 +48,7 @@ from motion_spec_dsl.vocab import (
 
 # A literal twist is the twist of a frame: stated at its origin, it needs the frame.
 TWIST_FRAMES = (
-    "of: <gripper.g_base.g_pinch>, wrt: <kinova.base_link.base_link_origin>, "
+    "of: <gripper.base.pinch>, wrt: <kinova.base_link.base_link_origin>, "
     "as-seen-by: <kinova.base_link.base_link_origin>"
 )
 
@@ -81,7 +81,7 @@ def test_a_quantity_keeps_the_unit_it_was_written_in(declaration, name, value, u
     ("declaration", "name", "units"),
     [
         pytest.param(
-            "pose lit-pose { of: <gripper.g_base.g_pinch>, wrt: <kinova.base_link.base_link_origin>,"
+            "pose lit-pose { of: <gripper.base.pinch>, wrt: <kinova.base_link.base_link_origin>,"
             " as-seen-by: <kinova.base_link.base_link_origin> } = { position: (<spec.zero-linvel>, 20.0, 30.0)"
             " cm, orientation: euler { axes: xyz extrinsic, angles: (90.0, 0.0, 0.0) deg } }",
             "lit-pose",
@@ -185,7 +185,7 @@ def test_an_orientation_is_typed_as_scene_dsl_types_it(block, scene_spec) -> Non
     """Value encodings differ by design; the representation-discriminating types must not."""
     source = BASE_TEXT.replace(
         SPEC,
-        f"{SPEC},\n        pose test-pose {{ of: <gripper.g_base.g_pinch>,"
+        f"{SPEC},\n        pose test-pose {{ of: <gripper.base.pinch>,"
         " wrt: <kinova.base_link.base_link_origin>, as-seen-by: <kinova.base_link.base_link_origin> }"
         f" = {{ position: (0.1, 0.2, 0.3) m, orientation: {block} }}",
         1,
@@ -226,7 +226,7 @@ def test_relative_orientation_composes_instead_of_decomposing() -> None:
     angles, so a turned base reaches the graph as base + delta, never as angles."""
     source = BASE_TEXT.replace(
         SNAPSHOT,
-        f"{SNAPSHOT},\n            pose turned-pose {{ of: <gripper.g_base.g_pinch>,"
+        f"{SNAPSHOT},\n            pose turned-pose {{ of: <gripper.base.pinch>,"
         " wrt: <kinova.base_link.base_link_origin>, as-seen-by: <kinova.base_link.base_link_origin> }"
         " = { position: (0.1, 0.2, 0.3) m,"
         " orientation: <spec.home-pose>.orientation rotated by"
@@ -276,7 +276,7 @@ def test_relative_orientation_composes_instead_of_decomposing() -> None:
 )
 def test_a_joint_quantity_is_typed_measured_and_of_its_joint(keyword, spec, relation, type_, kind, unit) -> None:
     source = (
-        BASE_TEXT.replace(TWIST, f"{TWIST},\n        {keyword} finger {{ joint: <gripper.g_left_driver_joint> }}", 1)
+        BASE_TEXT.replace(TWIST, f"{TWIST},\n        {keyword} finger {{ joint: <gripper.left_driver_joint> }}", 1)
         .replace(SPEC, f"{SPEC},\n        {spec}", 1)
         .replace(UNTIL, f"{UNTIL},\n        stopped: <shared.world.finger> {relation}", 1)
     )
@@ -287,7 +287,7 @@ def test_a_joint_quantity_is_typed_measured_and_of_its_joint(keyword, spec, rela
     assert (node, RDF.type, KC_STAT.JointReference) in graph
     assert (node, QUDT_SCHEMA.hasQuantityKind, kind) in graph
     assert (node, QUDT_SCHEMA.unit, unit) in graph
-    assert str(graph.value(node, KC_STAT["of-joint"])).endswith("g_left_driver_joint")
+    assert str(graph.value(node, KC_STAT["of-joint"])).endswith("left_driver_joint")
 
 
 def test_an_authored_band_wins_over_the_tolerance_default() -> None:

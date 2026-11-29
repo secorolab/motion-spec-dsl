@@ -17,12 +17,12 @@ context (ns=app) shared {
             as-seen-by: <world_tree.world_body.world>
         } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee1-base {
-            of:         <gripper1.g_base.g_pinch>,
+            of:         <gripper1.base.pinch>,
             wrt:        <kinova1.base_link.base_link_origin>,
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
         velocity-twist twist-ee1-base {
-            of:         <gripper1.g_base.g_pinch>,
+            of:         <gripper1.base.pinch>,
             wrt:        <kinova1.base_link.base_link_origin>,
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
@@ -52,7 +52,7 @@ context (ns=app) shared {
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
         joint-position gripper-pos {
-            joint: <gripper1.g_left_driver_joint>
+            joint: <gripper1.left_driver_joint>
         },
         // The redundant joint: left free, the forearm sags onto the table.
         joint-position elbow1-angle {
@@ -83,8 +83,8 @@ context (ns=app) shared {
     },
     spec {
         // The 2f85 pads close along the pinch frame's y.
-        direction grasp-normal { as-seen-by: <gripper1.g_base.g_pinch> } = (0, 1, 0),
-        direction approach-axis { as-seen-by: <gripper1.g_base.g_pinch> } = (0, 0, 1),
+        direction grasp-normal { as-seen-by: <gripper1.base.pinch> } = (0, 1, 0),
+        direction approach-axis { as-seen-by: <gripper1.base.pinch> } = (0, 0, 1),
         direction drawer-inward { as-seen-by: <kinova1.base_link.base_link_origin> } = (1, 0, 0),
 
         // Constants in the base frame: a solver reaches only frames on the arm's chain.
@@ -169,9 +169,7 @@ ros (ns=app) {
         scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        drawer-opening-bhv: action "/bdd/drawer_opening_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        drawer-opening-bhv: action "/bdd/drawer_opening_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses> with {
@@ -653,6 +651,11 @@ constraint-handler (ns=app) handler-stage1 {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.drawer-opening-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
     controllers {
         pid ctrl-wait-elbow1 {
             constraint: <wait.hold1-elbow>, output-saturation: saturation { max: <shared.spec.elbow-torque-limit> },

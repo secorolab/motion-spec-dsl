@@ -16,19 +16,19 @@ context (ns=app) shared {
             as-seen-by: <world_tree.world_body.world>
         } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
         velocity-twist twist-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
         velocity-twist twist-ee-tool {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
-            as-seen-by: <gripper.g_base.g_pinch>
+            as-seen-by: <gripper.base.pinch>
         },
         pose pose-home-spot-base {
             of:         <world_tree.table.home_spot>,
@@ -80,9 +80,7 @@ ros (ns=app) {
         scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        base-rotation-bhv: action "/bdd/baserotation_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        base-rotation-bhv: action "/bdd/baserotation_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses> with {
@@ -271,6 +269,11 @@ constraint-handler (ns=app) handler-home {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.base-rotation-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
     controllers {
         pid ctrl-wait-hold-position    { constraint: <wait.hold-position>,    Kp: 200, Ki: 100, Kd: 40, decay: 0 },
         pid ctrl-wait-hold-orientation { constraint: <wait.hold-orientation>, Kp: 120, Ki: 50,  Kd: 80, decay: 0 },

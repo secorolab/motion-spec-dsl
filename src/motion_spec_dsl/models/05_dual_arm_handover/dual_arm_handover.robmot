@@ -17,12 +17,12 @@ context (ns=app) shared {
             as-seen-by: <world_tree.world_body.world>
         } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee1-base {
-            of:         <gripper1.g_base.g_pinch>,
+            of:         <gripper1.base.pinch>,
             wrt:        <kinova1.base_link.base_link_origin>,
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
         velocity-twist twist-ee1-base {
-            of:         <gripper1.g_base.g_pinch>,
+            of:         <gripper1.base.pinch>,
             wrt:        <kinova1.base_link.base_link_origin>,
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
@@ -32,19 +32,19 @@ context (ns=app) shared {
             as-seen-by: <kinova1.base_link.base_link_origin>
         },
         joint-position gripper1-pos {
-            joint: <gripper1.g_left_driver_joint>
+            joint: <gripper1.left_driver_joint>
         },
         joint-position elbow1-angle {
             joint: <kinova1.joint_3>,
             normalization: (-pi, pi) rad
         },
         pose pose-ee2-base {
-            of:         <gripper2.g_base.g_pinch>,
+            of:         <gripper2.base.pinch>,
             wrt:        <kinova2.base_link.base_link_origin>,
             as-seen-by: <kinova2.base_link.base_link_origin>
         },
         velocity-twist twist-ee2-base {
-            of:         <gripper2.g_base.g_pinch>,
+            of:         <gripper2.base.pinch>,
             wrt:        <kinova2.base_link.base_link_origin>,
             as-seen-by: <kinova2.base_link.base_link_origin>
         },
@@ -54,7 +54,7 @@ context (ns=app) shared {
             as-seen-by: <kinova2.base_link.base_link_origin>
         },
         joint-position gripper2-pos {
-            joint: <gripper2.g_left_driver_joint>
+            joint: <gripper2.left_driver_joint>
         },
         joint-position elbow2-angle {
             joint: <kinova2.joint_3>,
@@ -143,9 +143,7 @@ ros (ns=app) {
         scene-poses-arm2: topic "/sim/ground_truth/arm2/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        handover-bhv: action "/bdd/handover_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        handover-bhv: action "/bdd/handover_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses-arm1> with {
@@ -240,7 +238,7 @@ guarded-motion (ns=app) pick-above {
             length start1-cube-x = snapshot of <shared.world.pose-cube1-base>.position.x on event <fsm.E_PICK_ABOVE_ENTERED>,
             length start1-cube-y = snapshot of <shared.world.pose-cube1-base>.position.y on event <fsm.E_PICK_ABOVE_ENTERED>,
             pose goal1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -285,7 +283,7 @@ guarded-motion (ns=app) pick {
             length grasp1-x = snapshot of <shared.world.pose-cube1-base>.position.x on event <fsm.E_PICK_ENTERED>,
             length grasp1-y = snapshot of <shared.world.pose-cube1-base>.position.y on event <fsm.E_PICK_ENTERED>,
             pose grasp1-ori-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -349,7 +347,7 @@ guarded-motion (ns=app) lift {
             length lift1-start-x = snapshot of <shared.world.pose-ee1-base>.position.x on event <fsm.E_LIFT_ENTERED>,
             length lift1-start-y = snapshot of <shared.world.pose-ee1-base>.position.y on event <fsm.E_LIFT_ENTERED>,
             pose grasp1-ori-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -406,7 +404,7 @@ guarded-motion (ns=app) present {
                 shape: s-curve
             },
             pose present1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -414,7 +412,7 @@ guarded-motion (ns=app) present {
                 orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             pose premeet2-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -454,7 +452,7 @@ guarded-motion (ns=app) meet {
     context {
         spec {
             pose present1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -462,7 +460,7 @@ guarded-motion (ns=app) meet {
                 orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             pose meet2-ori-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -499,7 +497,7 @@ guarded-motion (ns=app) grasp2 {
     context {
         spec {
             pose present1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -507,7 +505,7 @@ guarded-motion (ns=app) grasp2 {
                 orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             pose meet2-ori-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -545,7 +543,7 @@ guarded-motion (ns=app) release1 {
     context {
         spec {
             pose present1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -553,7 +551,7 @@ guarded-motion (ns=app) release1 {
                 orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             pose meet2-ori-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -599,7 +597,7 @@ guarded-motion (ns=app) turn2 {
                 shape: s-curve
             },
             pose retreat1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -614,7 +612,7 @@ guarded-motion (ns=app) turn2 {
                 shape: s-curve
             },
             pose place2-ori-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -675,7 +673,7 @@ guarded-motion (ns=app) transport {
                 shape: s-curve
             },
             pose retreat1-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -683,7 +681,7 @@ guarded-motion (ns=app) transport {
                 orientation: euler { axes: xyz extrinsic, angles: (0.0, <shared.spec.quarter-turn>, 0.0) rad }
             },
             pose place2-above-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -723,7 +721,7 @@ guarded-motion (ns=app) place {
     context {
         spec {
             pose place2-ori-pose {
-                of:         <gripper2.g_base.g_pinch>,
+                of:         <gripper2.base.pinch>,
                 wrt:        <kinova2.base_link.base_link_origin>,
                 as-seen-by: <kinova2.base_link.base_link_origin>
             } = {
@@ -731,7 +729,7 @@ guarded-motion (ns=app) place {
                 orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.half-turn>, 0.0, <shared.spec.quarter-turn>) rad }
             },
             pose rest1-ori-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -768,7 +766,7 @@ guarded-motion (ns=app) release2 {
     context {
         spec {
             pose rest1-ori-pose {
-                of:         <gripper1.g_base.g_pinch>,
+                of:         <gripper1.base.pinch>,
                 wrt:        <kinova1.base_link.base_link_origin>,
                 as-seen-by: <kinova1.base_link.base_link_origin>
             } = {
@@ -847,6 +845,11 @@ constraint-handler (ns=app) handler-home {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.handover-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
     controllers {
         pid ctrl-wait-hold1-position    { constraint: <wait.hold1-position>,    Kp: 200, Ki: 100, Kd: 40, decay: 0 } via <handler-home.arm1-solver>,
         pid ctrl-wait-hold1-orientation { constraint: <wait.hold1-orientation>, Kp: 120, Ki: 50,  Kd: 80, decay: 0 } via <handler-home.arm1-solver>,

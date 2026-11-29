@@ -15,11 +15,11 @@ ktree (ns=dat) arm1_tree {
     joints {
         fixed gripper1_on_arm1 {
             parent: <kinova1.bracelet_link.pinch_site>
-            child: <gripper1.g_base_mount.g_mount_interface>
+            child: <gripper1.base_mount.mount_interface>
         }
         serial {
             root: <kinova1.base_link.base_link_origin>
-            tip: <gripper1.g_base.g_pinch>
+            tip: <gripper1.base.pinch>
         }
     }
 }
@@ -31,11 +31,11 @@ ktree (ns=dat) arm2_tree {
     joints {
         fixed gripper2_on_arm2 {
             parent: <kinova2.bracelet_link.pinch_site>
-            child: <gripper2.g_base_mount.g_mount_interface>
+            child: <gripper2.base_mount.mount_interface>
         }
         serial {
             root: <kinova2.base_link.base_link_origin>
-            tip: <gripper2.g_base.g_pinch>
+            tip: <gripper2.base.pinch>
         }
     }
 }

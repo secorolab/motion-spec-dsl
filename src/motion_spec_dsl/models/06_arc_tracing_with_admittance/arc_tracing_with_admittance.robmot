@@ -18,9 +18,7 @@ ros (ns=app) {
         scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        arc-tracing-bhv: action "/bdd/arctracing_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        arc-tracing-bhv: action "/bdd/arctracing_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses> with {
@@ -39,12 +37,12 @@ context (ns=app) shared {
             as-seen-by: <world_tree.world_body.world>
         } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
         velocity-twist twist-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
@@ -78,7 +76,7 @@ context (ns=app) shared {
             normalization: (-pi, pi) rad
         },
         joint-position gripper-pos {
-            joint: <gripper.g_left_driver_joint>
+            joint: <gripper.left_driver_joint>
         },
         wrench ext-force {
             measured,
@@ -256,7 +254,7 @@ guarded-motion (ns=app) arc-motion {
             length end-y-hi = <spec.initial-pose>.position.y + <spec.chord-y-hi>,
             length end-z    = <spec.initial-pose>.position.z + <spec.chord-z>,
             pose end-pose {
-                of:         <gripper.g_base.g_pinch>,
+                of:         <gripper.base.pinch>,
                 wrt:        <kinova.base_link.base_link_origin>,
                 as-seen-by: <kinova.base_link.base_link_origin>
             } = {
@@ -390,6 +388,11 @@ constraint-handler (ns=app) handler-home {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.arc-tracing-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
     controllers {
         pid ctrl-wait-hold-position    { constraint: <wait.hold-position>,    Kp: 200, Ki: 100, Kd: 40, decay: 0 },
         pid ctrl-wait-hold-orientation { constraint: <wait.hold-orientation>, Kp: 120, Ki: 50,  Kd: 80, decay: 0 },

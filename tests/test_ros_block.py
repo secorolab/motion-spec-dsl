@@ -81,7 +81,7 @@ def test_a_detect_act_locates_its_object_and_its_status_is_an_equality() -> None
         BASE_TEXT.replace(EXEC, ACTIONS + EXEC, 1)
         .replace(
             "    when {}",
-            "    find-ee: detect <gripper.g_base.g_pinch> using <ros.action-clients.locate>\n\n    when {}",
+            "    find-ee: detect <gripper.base.pinch> using <ros.action-clients.locate>\n\n    when {}",
             1,
         )
         .replace(UNTIL, LOCATED, 1)

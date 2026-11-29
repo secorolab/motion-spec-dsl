@@ -68,9 +68,7 @@ ros (ns=app) {
         scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        drive-bhv: action "/bdd/drive_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        drive-bhv: action "/bdd/drive_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses> with {
@@ -188,6 +186,11 @@ constraint-handler (ns=app) handler-drive-forward {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.drive-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
     controllers {
         pid ctrl-wait-hold-x   { constraint: <wait.hold-x>, output-saturation: saturation { max: <shared.spec.platform-force-limit> }, Kp: 220, Ki: 400, Kd: 0, decay: 0 } as force apply at <eddie.base_link> via <handler-drive-forward.platform-force-solver>,
         pid ctrl-wait-hold-y   { constraint: <wait.hold-y>, output-saturation: saturation { max: <shared.spec.platform-force-limit> }, Kp: 220, Ki: 400, Kd: 0, decay: 0 } as force apply at <eddie.base_link> via <handler-drive-forward.platform-force-solver>,

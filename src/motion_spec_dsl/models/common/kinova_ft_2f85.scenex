@@ -20,11 +20,11 @@ ktree (ns=kfg) kinova_ft_2f85 {
         }
         fixed gripper_on_ft {
             parent: <ft_tree.wrist_ft_body.wrist_ft_mount>
-            child: <gripper.g_base_mount.g_mount_interface>
+            child: <gripper.base_mount.mount_interface>
         }
         serial {
             root: <kinova.base_link.base_link_origin>
-            tip: <gripper.g_base.g_pinch>
+            tip: <gripper.base.pinch>
         }
     }
 }

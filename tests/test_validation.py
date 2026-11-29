@@ -40,8 +40,8 @@ ESTIMATED = """,
 PRESS_WRENCH = """,
         wrench press-wrench {
             commanded,
-            of:         <gripper.g_base.g_pinch>,
-            ref-point:  <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
+            ref-point:  <gripper.base.pinch>,
             as-seen-by: <kinova.base_link.base_link_origin>
         }"""
 
@@ -103,12 +103,12 @@ REJECTIONS = [
             (
                 TWIST,
                 TWIST + ",\n        pose pose-ee-table {\n"
-                "            of:         <gripper.g_base.g_pinch>,\n"
+                "            of:         <gripper.base.pinch>,\n"
                 "            wrt:        <table.table_top>,\n"
-                "            as-seen-by: <gripper.g_base.g_pinch>\n        }",
+                "            as-seen-by: <gripper.base.pinch>\n        }",
             ),
             (SPEC, AFTER_SPEC +
-                "direction tool-up { as-seen-by: <gripper.g_base.g_pinch> } = (0, 0, -1),\n"
+                "direction tool-up { as-seen-by: <gripper.base.pinch> } = (0, 0, -1),\n"
                 "        direction table-up { as-seen-by: <table.table_top> } = (0, 0, 1),\n"
                 "        angle align-band = 0.05 rad"
             ),
@@ -125,7 +125,7 @@ REJECTIONS = [
         BASE,
         [
             (SPEC, AFTER_SPEC + 
-                "direction tool-up { as-seen-by: <gripper.g_base.g_pinch> } = (0, 0, -1),\n"
+                "direction tool-up { as-seen-by: <gripper.base.pinch> } = (0, 0, -1),\n"
                 "        direction diag-up { as-seen-by: <kinova.base_link.base_link_origin> }"
                 " = (0.7071, 0.7071, 0),\n        angle align-band = 0.05 rad"
             ),
@@ -193,8 +193,8 @@ REJECTIONS = [
         [
             (
                 TWIST,
-                f"{TWIST},\n        joint-position left {{ joint: <gripper.g_left_driver_joint> }}"
-                ",\n        joint-position right { joint: <gripper.g_left_driver_joint> }",
+                f"{TWIST},\n        joint-position left {{ joint: <gripper.left_driver_joint> }}"
+                ",\n        joint-position right { joint: <gripper.left_driver_joint> }",
             ),
             (HOLD, f"{AFTER_HOLD}gap: keeping (<shared.world.left> - <shared.world.right>) greater than 0.05 rad"),
             (CTRL, f"{AFTER_CTRL}pid ctrl-gap {{ constraint: <home.gap>, Kp: 1, Ki: 0, Kd: 0 }}"),

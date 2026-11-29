@@ -19,7 +19,7 @@ def test_a_perturbation_pushes_its_body_with_the_wrench_it_names() -> None:
     graph = create_motion_spec_model_graph(model, Graph())
 
     [perturbation] = graph.subjects(RDF.type, SIM.Perturbation)
-    assert str(graph.value(perturbation, SLV["attached-to"])).endswith("/g_base")
+    assert str(graph.value(perturbation, SLV["attached-to"])).endswith("/base")
     [push] = graph.subjects(RDF.type, RBDYN_OP.WrenchFromPositionDirectionAndMagnitude)
     assert str(graph.value(push, RBDYN_OP.magnitude)).endswith("/push")
     assert str(graph.value(push, RBDYN_OP.direction)).endswith("/push-dir")

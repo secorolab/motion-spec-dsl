@@ -127,6 +127,14 @@ class MessageMonitorRef:
         self.field_path = ".".join(path)
 
 
+class GoalMonitorRef:
+    """What a goal monitor watches: the served action, whose status turns executing when a goal is taken."""
+
+    def __init__(self, parent, server) -> None:
+        self.parent = parent
+        self.server = server
+
+
 class RosMatchValue:
     """The value a message field must equal: a literal, a constant, or an IRI written `<ns.name>`."""
 
@@ -284,12 +292,13 @@ ALLOWED_STATES = {
 
 
 class MonitorEntry(NamedNamespaceObject):
-    """A monitor watching a constraint or a subscribed message, acting per state; validation
-    allows one action per kind."""
+    """A monitor watching a constraint, a subscribed message or a served action's goal, acting per
+    state; validation allows one action per kind."""
 
-    def __init__(self, parent, name, message, constraint, states) -> None:
+    def __init__(self, parent, name, message, goal, constraint, states) -> None:
         super().__init__(parent=parent, name=name)
         self.message = message
+        self.goal = goal
         self.constraint = constraint
         self.states = states
         self.actions_by_kind: dict[str, list] = {}

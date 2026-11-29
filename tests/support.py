@@ -13,7 +13,7 @@ EXEC = "exec-context (ns=app) base-exec {"
 SIM = 'platform:   simulation { name: MuJoCo }'
 MOTION = "guarded-motion (ns=app) home {"
 TWIST = """        velocity-twist twist-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         }"""
@@ -47,9 +47,7 @@ TABLE_PLANE = (
 
 SERVER = """ros (ns=app) {
     action-servers {
-        arc-behaviour: action "run_arc" type "control_msgs/action/GripperCommand" {
-            on-goal: produce event <aas.E_HOME_SETTLED>,
-        },
+        arc-behaviour: action "run_arc" type "control_msgs/action/GripperCommand",
     },
 }
 
@@ -81,6 +79,6 @@ PUSH = (
     ",\n        duration push-time = 0.5 s"
 )
 PERTURBATION = (
-    f"{SOLVERS_END}    perturbations {{\n        nudge: on <gripper.g_base> apply force"
+    f"{SOLVERS_END}    perturbations {{\n        nudge: on <gripper.base> apply force"
     " <shared.spec.push> along <shared.spec.push-dir> for <shared.spec.push-time>\n    }\n"
 )

@@ -86,7 +86,7 @@ def test_a_direction_between_two_frames_normalizes_the_pose_relating_them() -> N
     source = BASE_TEXT.replace(
         SPEC,
         f"{SPEC},\n        direction to-ee {{ as-seen-by: <kinova.base_link.base_link_origin> }}"
-        " = from <kinova.base_link.base_link_origin> to <gripper.g_base.g_pinch>",
+        " = from <kinova.base_link.base_link_origin> to <gripper.base.pinch>",
         1,
     ).replace(
         HOLD,

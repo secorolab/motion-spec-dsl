@@ -648,11 +648,29 @@ def emit_monitor(em: Emission, state: HandlerState, monitor: Any) -> None:
     A section or group monitor is guarded by its expression or group; a monitor over single
     constraints by each of them. A message monitor is guarded by an equality constraint, written
     like a goal status: its quantity is derived from the topic and names the field, and its
-    reference value is the value the field must equal.
+    reference value is the value the field must equal. A goal monitor is guarded the same way: its
+    quantity is the served action's goal status, and its reference value the status of a taken goal.
     """
     error_node = None
     message = monitor.message
-    if message is not None:
+    if monitor.goal is not None:
+        violated = next((block for block in monitor.states if block.state == "violated"), None)
+        if violated is not None:
+            raise TextXSemanticError(
+                f"goal monitor '{monitor.name}' authors a 'violated' block -- a goal is taken once, "
+                "so only 'satisfied' happens",
+                **get_location(violated),
+            )
+        condition = URIRef(f"{monitor.uri}.condition")
+        reference = URIRef(f"{monitor.uri}.reference")
+        em.graph.add((condition, RDF.type, CSTR.Constraint))
+        em.graph.add((condition, RDF.type, CSTR.EqualityConstraint))
+        em.graph.add((condition, CSTR.quantity, URIRef(f"{monitor.goal.server.uri}.status")))
+        em.graph.add((condition, CSTR["reference-value"], reference))
+        # the server accepts with ACCEPT_AND_EXECUTE
+        em.graph.add((reference, RDF.value, Literal("STATUS_EXECUTING")))
+        guards = [condition]
+    elif message is not None:
         condition = URIRef(f"{monitor.uri}.condition")
         field = URIRef(f"{monitor.uri}.field")
         reference = URIRef(f"{monitor.uri}.reference")

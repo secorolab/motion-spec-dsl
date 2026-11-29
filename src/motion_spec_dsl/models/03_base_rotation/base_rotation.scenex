@@ -78,7 +78,7 @@ scene inst (ns=br_mjc) base_rotation_scene_mjc {
 
     obj <ws_objects.table> {
         model table-mjc as mjcf { sys path = '~/.cache/mj_kdl_wrapper/assets/table.xml'
-            map body <world_tree.table> to "table"
+            map body <world_tree.table> to "root"
         }
     }
 

@@ -16,12 +16,12 @@ context (ns=app) shared {
             as-seen-by: <world_tree.world_body.world>
         } = (0.0, 0.0, -9.81) m/s^2,
         pose pose-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
         velocity-twist twist-ee-base {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
@@ -41,7 +41,7 @@ context (ns=app) shared {
             as-seen-by: <kinova.base_link.base_link_origin>
         },
         joint-position gripper-pos {
-            joint: <gripper.g_left_driver_joint>
+            joint: <gripper.left_driver_joint>
         },
         wrench ext-force {
             measured,
@@ -72,7 +72,7 @@ context (ns=app) shared {
         length travel-z            = 0.30 m,
         pose home-pose             = [config.poses.home] for <shared.world.pose-ee-base>,
         pose grasp-ori-pose {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         } = {
@@ -80,7 +80,7 @@ context (ns=app) shared {
             orientation: euler { axes: xyz extrinsic, angles: (<shared.spec.grasp-rot-x>, <shared.spec.grasp-rot-y>, <shared.spec.grasp-rot-z>) }
         },
         pose place-above-pose {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         } = {
@@ -88,7 +88,7 @@ context (ns=app) shared {
             orientation: <shared.spec.grasp-ori-pose>.orientation
         },
         pose place-pose {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         } = {
@@ -96,7 +96,7 @@ context (ns=app) shared {
             orientation: <shared.spec.grasp-ori-pose>.orientation
         },
         pose retreat-pose {
-            of:         <gripper.g_base.g_pinch>,
+            of:         <gripper.base.pinch>,
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         } = {
@@ -120,9 +120,7 @@ ros (ns=app) {
         scene-poses: topic "/sim/ground_truth/recognized_objects" message "vision_msgs/msg/Detection3DArray",
     },
     action-servers {
-        pick-place-bhv: action "/bdd/pickplace_bhv_server" type "bdd_ros2_interfaces/action/Behaviour" {
-            on-goal: produce event <fsm.E_GOAL>,
-        },
+        pick-place-bhv: action "/bdd/pickplace_bhv_server" type "bdd_ros2_interfaces/action/Behaviour",
     },
     always {
         publish at 50.0 Hz to <ros.publishers.scene-poses> with {
@@ -193,7 +191,7 @@ guarded-motion (ns=app) pick-above {
             length start-cube-x = snapshot of <shared.world.pose-cube-base>.position.x on event <fsm.E_PICK_ABOVE_ENTERED>,
             length start-cube-y = snapshot of <shared.world.pose-cube-base>.position.y on event <fsm.E_PICK_ABOVE_ENTERED>,
             pose goal-pose {
-                of:         <gripper.g_base.g_pinch>,
+                of:         <gripper.base.pinch>,
                 wrt:        <kinova.base_link.base_link_origin>,
                 as-seen-by: <kinova.base_link.base_link_origin>
             } = {
@@ -231,7 +229,7 @@ guarded-motion (ns=app) pick {
             length grasp-y = snapshot of <shared.world.pose-cube-base>.position.y on event <fsm.E_PICK_ENTERED>,
             length grasp-reach = 0.015 m,
             pose grasp-pose {
-                of:         <gripper.g_base.g_pinch>,
+                of:         <gripper.base.pinch>,
                 wrt:        <kinova.base_link.base_link_origin>,
                 as-seen-by: <kinova.base_link.base_link_origin>
             } = {
@@ -456,6 +454,11 @@ constraint-handler (ns=app) handler-home {
 constraint-handler (ns=app) handler-wait {
     handles: <wait>
     runs-in: <fsm.S_WAIT>
+    monitors {
+        mon-goal: monitor <ros.action-servers.pick-place-bhv> on goal {
+            satisfied { trigger: event <fsm.E_GOAL> }
+        }
+    }
 
     controllers {
         pid ctrl-wait-hold-position    { constraint: <wait.hold-position>,    output-saturation: saturation { max: <shared.spec.max-speed> }, Kp: 3, Ki: 0, Kd: 0, decay: 0 },
@@ -579,7 +582,7 @@ constraint-handler (ns=app) handler-lift {
     }
 
     perturbations {
-        push: on <gripper.g_base> apply force <shared.spec.push> along <shared.spec.push-dir> for <shared.spec.push-time>
+        push: on <gripper.base> apply force <shared.spec.push> along <shared.spec.push-dir> for <shared.spec.push-time>
     }
 }
 

@@ -11,7 +11,7 @@ from typing import Any
 from rdf_utils import MediaType
 from rdf_utils.models.prov import add_directory_location, add_file_entity
 from rdf_utils.namespace import NS_MM_QUDT_QTY
-from rdflib.namespace import RDF, RDFS, SDO, SSN
+from rdflib.namespace import PROV, RDF, RDFS, SDO, SSN
 from rdflib.term import Literal, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
@@ -25,12 +25,26 @@ from motion_spec_dsl.vocab import EXEC, ROS, SENSORS, SOSA
 
 
 def emit_ros_action_server(em: Emission, server: RosActionServerDecl) -> None:
-    """The action goals arrive on; its one valueless member is the event an accepted goal produces."""
+    """The action goals arrive on, a member of the exec-context serving it, and its goal status."""
     node = URIRef(server.uri)
     em.graph.add((node, RDF.type, ROS.Action))
     em.graph.add((node, ROS["channel-name"], Literal(server.channel_name)))
     em.graph.add((node, ROS["type-name"], Literal(server.type_name)))
-    em.graph.add((node, RDFS.member, URIRef(server.goal_event.uri)))
+    em.graph.add((URIRef(f"{server.uri}.status"), PROV.wasDerivedFrom, node))
+    contexts = [
+        spec
+        for included in em.included_models
+        if isinstance(included, Model)
+        for spec in included.specs
+        if isinstance(spec, ExecutionContext)
+    ]
+    if len(contexts) != 1:
+        raise TextXSemanticError(
+            f"action server '{server.name}' is served by {len(contexts)} exec-contexts -- a "
+            "model is deployed by one",
+            **get_location(server),
+        )
+    em.graph.add((URIRef(contexts[0].uri), RDFS.member, node))
 
 
 def emit_ros_subscription(em: Emission, subscription: RosSubscriptionDecl) -> None:
