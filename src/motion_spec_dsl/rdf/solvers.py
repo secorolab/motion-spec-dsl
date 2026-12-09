@@ -60,6 +60,7 @@ from motion_spec_dsl.vocab import (
     GEOM_COORD,
     GEOM_ENT,
     GEOM_EXT,
+    GEOM_OP,
     GEOM_OP_EXT,
     KC_OP,
     KC_OP_EXT,
@@ -90,17 +91,15 @@ SERIAL_CHAIN_ALGORITHM_RDF = {
     "IVK": KC_OP_EXT.InverseVelocityKinematics,
 }
 
-# KDL's ChainIkSolverVel_* by the method an `ivk` solver names
+# the inverse velocity types an `ivk` method composes on its solver node
 VELOCITY_IK_METHODS = {
-    "pinv": SLV_EXT.InverseVelocityPseudoInverse,
-    "givens": SLV_EXT.InverseVelocityGivens,
-    "nso": SLV_EXT.InverseVelocityNullSpaceOptimization,
-    "wdls": SLV_EXT.InverseVelocityWeightedDampedLeastSquares,
+    "pinv": (SLV_EXT.PseudoInverse,),
+    "nso": (SLV_EXT.PseudoInverse, SLV_EXT.NullSpaceProjection),
+    "wdls": (SLV_EXT.DampedLeastSquares,),
 }
 # (settings the method takes, settings it needs): nso's constructor takes its target and weights
 VELOCITY_IK_SETTINGS = {
     "pinv": ({"tolerance", "maximum-iterations"}, set()),
-    "givens": (set(), set()),
     "nso": (
         {"tolerance", "maximum-iterations", "nullspace-target", "nullspace-weights", "nullspace-gain"},
         {"nullspace-target", "nullspace-weights"},
@@ -633,7 +632,7 @@ def emit_mobile_platform_solver(
 
 
 def emit_velocity_ik(em: Emission, solver: Any, solver_node: URIRef) -> None:
-    """An inverse velocity solver's KDL method as its algorithm, and the settings it states.
+    """An inverse velocity solver typed by the method it composes, and the settings it states.
 
     Raises:
         TextXSemanticError: a setting the method does not take, one stated twice, a method's
@@ -641,7 +640,10 @@ def emit_velocity_ik(em: Emission, solver: Any, solver_node: URIRef) -> None:
     """
     velocity_ik = solver.velocity_ik
     method = velocity_ik.method
-    em.graph.add((solver_node, SLV.solver, VELOCITY_IK_METHODS[method]))
+    em.graph.add((solver_node, SLV.solver, KC_OP_EXT.InverseVelocityKinematics))
+    em.graph.add((solver_node, RDF.type, SLV_EXT.InverseVelocitySolver))
+    for method_type in VELOCITY_IK_METHODS[method]:
+        em.graph.add((solver_node, RDF.type, method_type))
     keys = [setting.key for setting in velocity_ik.settings]
     allowed, required = VELOCITY_IK_SETTINGS[method]
     if len(set(keys)) != len(keys) or not set(keys) <= allowed or not required <= set(keys):
@@ -833,3 +835,14 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
             for signal in group[1:]:
                 em.graph.add((node, ALGO_EXT["in"], signal))
                 em.graph.add((node, ALGO_EXT.out, signal))
+            if len(group) > 1:
+                norm = URIRef(f"{group[0]}-output-norm")
+                em.graph.add((norm, RDF.type, QUDT_SCHEMA.Quantity))
+                em.graph.add((norm, QUDT_SCHEMA.hasQuantityKind, em.graph.value(group[0], QUDT_SCHEMA.hasQuantityKind)))
+                em.graph.add((norm, QUDT_SCHEMA.unit, em.graph.value(group[0], QUDT_SCHEMA.unit)))
+                norm_op = URIRef(f"{norm}-op")
+                em.graph.add((norm_op, RDF.type, GEOM_OP_EXT.EuclideanNorm))
+                for signal in group:
+                    em.graph.add((norm_op, GEOM_OP["in"], signal))
+                em.graph.add((norm_op, GEOM_OP_EXT.norm, norm))
+                em.graph.add((node, ALGO_EXT.norm, norm))

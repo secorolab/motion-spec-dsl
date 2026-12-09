@@ -9,6 +9,7 @@ import pytest
 from rdflib import Graph
 from rdflib.namespace import RDF
 from support import BASE, BASE_TEXT, CTRL, HOLD, POSE_TABLE_TOP, SPEC, TABLE_PLANE, TWIST
+from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
@@ -194,17 +195,29 @@ def test_a_geometric_expression_commands_along_its_own_gradient(
     assert graph.value(command, RBDYN_OP.direction) == graph.value(op, GEOM_OP_EXT.gradient)
 
 
-def test_a_norm_across_a_direction_keeps_the_vectors_kind() -> None:
+def test_a_norm_keeps_the_vectors_kind() -> None:
+    source = HELD.replace(
+        "CONSTRAINT",
+        "norm of <shared.world.twist-ee-base>.linvel greater than 0.05 m/s",
+        1,
+    ).replace(",\n        CONTROLLER", "", 1)
+    model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
+    graph = create_motion_spec_model_graph(model, Graph())
+
+    [op] = graph.subjects(RDF.type, GEOM_OP_EXT.EuclideanNorm)
+    assert graph.value(op, GEOM_OP.direction) is None
+    norm = graph.value(op, GEOM_OP_EXT.norm)
+    assert graph.value(norm, QUDT_SCHEMA.hasQuantityKind) == QUDT_QKIND.LinearVelocity
+    assert "M-PER-SEC" in str(graph.value(norm, QUDT_SCHEMA.unit))
+
+
+def test_a_norm_across_a_direction_is_rejected() -> None:
     source = HELD.replace(
         "CONSTRAINT",
         "norm of <shared.world.twist-ee-base>.linvel across <shared.spec.base-up> greater than 0.05 m/s",
         1,
     ).replace(",\n        CONTROLLER", "", 1)
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
-    graph = create_motion_spec_model_graph(model, Graph())
 
-    [op] = graph.subjects(RDF.type, GEOM_OP_EXT.VectorNorm)
-    assert str(graph.value(op, GEOM_OP.direction)).endswith("base-up")
-    norm = graph.value(op, GEOM_OP_EXT.norm)
-    assert graph.value(norm, QUDT_SCHEMA.hasQuantityKind) == QUDT_QKIND.LinearVelocity
-    assert "M-PER-SEC" in str(graph.value(norm, QUDT_SCHEMA.unit))
+    with pytest.raises(TextXSemanticError, match="not supported yet"):
+        create_motion_spec_model_graph(model, Graph())

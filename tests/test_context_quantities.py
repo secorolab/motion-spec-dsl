@@ -86,12 +86,13 @@ def test_a_direction_between_two_frames_normalizes_the_pose_relating_them() -> N
     source = BASE_TEXT.replace(
         SPEC,
         f"{SPEC},\n        direction to-ee {{ as-seen-by: <kinova.base_link.base_link_origin> }}"
-        " = from <kinova.base_link.base_link_origin> to <gripper.base.pinch>",
+        " = from <kinova.base_link.base_link_origin> to <gripper.base.pinch>"
+        ",\n        line ee-axis { of: <kinova.base_link.base_link_origin>, along: <shared.spec.to-ee> }",
         1,
     ).replace(
         HOLD,
-        f"{HOLD},\n        speed: norm of <shared.world.twist-ee-base>.linvel across"
-        " <shared.spec.to-ee> greater than 0.05 m/s",
+        f"{HOLD},\n        on-axis: distance of <shared.world.pose-ee-base> from <shared.spec.ee-axis>"
+        " less than 0.05 m",
         1,
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(BASE))
@@ -140,8 +141,11 @@ def test_a_controlled_difference_of_derived_scalars_runs_along_their_gradients_d
     # The unit gradient is the gradients' difference -- one plus the other negated -- over its norm.
     unit = graph.value(subtraction, GEOM_OP_EXT.gradient)
     [normalize] = graph.subjects(ALGO_EXT.out, unit)
-    assert graph.value(normalize, ALGO_EXT.divisor) == graph.value(subtraction, GEOM_OP_EXT.norm)
-    [combine] = graph.subjects(ALGO_EXT.out, graph.value(normalize, ALGO_EXT.dividend))
+    total = graph.value(normalize, ALGO_EXT.dividend)
+    [norm_op] = graph.subjects(GEOM_OP_EXT.norm, graph.value(normalize, ALGO_EXT.divisor))
+    assert (norm_op, RDF.type, GEOM_OP_EXT.EuclideanNorm) in graph
+    assert graph.value(norm_op, GEOM_OP["in"]) == total
+    [combine] = graph.subjects(ALGO_EXT.out, total)
     assert (combine, RDF.type, ALGO_EXT.Addition) in graph
     assert len(set(graph.objects(combine, ALGO_EXT["in"]))) == 2
 

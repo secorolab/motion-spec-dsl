@@ -180,7 +180,7 @@ CommandForwardingSolver:
 ;
 
 VelocityIkMethod: method=VelocityIkMethodName ("{" settings*=VelocityIkSetting[","] "}")? ;
-VelocityIkMethodName: "pinv" | "givens" | "nso" | "wdls" ;
+VelocityIkMethodName: "pinv" | "nso" | "wdls" ;
 VelocityIkSetting:
       key=VelocityIkScalarKey ":" value=ConstExpr
     | key=VelocityIkJointKey ":" "{" joints+=JointGain[","] "}"

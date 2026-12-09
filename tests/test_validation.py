@@ -24,7 +24,7 @@ from textx.exceptions import TextXError
 
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.rdf.dataset import create_motion_spec_model_graph
-from motion_spec_dsl.vocab import AGN, EST, QUDT_SCHEMA, SLV, SLV_EXT
+from motion_spec_dsl.vocab import AGN, EST, QUDT_SCHEMA, SLV_EXT
 
 PICK = MODELS / "01_pick_and_place" / "pick_and_place.robmot"
 ARC = MODELS / "06_arc_tracing_with_admittance" / "arc_tracing_with_admittance.robmot"
@@ -231,9 +231,11 @@ def test_an_ivk_method_is_the_solver_with_the_settings_it_states() -> None:
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(MODES))
     graph = create_motion_spec_model_graph(model, Graph())
-    solver = graph.value(predicate=SLV.solver, object=SLV_EXT.InverseVelocityWeightedDampedLeastSquares)
+    solver = graph.value(predicate=RDF.type, object=SLV_EXT.DampedLeastSquares)
 
     assert solver is not None
+    assert (solver, RDF.type, SLV_EXT.InverseVelocitySolver) in graph
+    assert (solver, RDF.type, SLV_EXT.PseudoInverse) not in graph
     damping = graph.value(solver, SLV_EXT.damping)
     assert graph.value(damping, QUDT_SCHEMA.value).toPython() == 0.05
     assert graph.value(solver, SLV_EXT["maximum-iterations"]).toPython() == 300

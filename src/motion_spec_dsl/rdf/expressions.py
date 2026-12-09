@@ -382,11 +382,10 @@ def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: A
     norm = URIRef(f"{stem}-gradient-norm")
     add_quantity(em, norm, QuantityType.Dimensionless)
     norm_op = URIRef(f"{norm}-op")
-    em.graph.add((norm_op, RDF.type, GEOM_OP_EXT.VectorNorm))
+    em.graph.add((norm_op, RDF.type, GEOM_OP_EXT.EuclideanNorm))
     em.graph.add((norm_op, GEOM_OP["in"], gradient))
     em.graph.add((norm_op, GEOM_OP_EXT.norm, norm))
     top_op = URIRef(f"{stem}-{tree.op}")
-    em.graph.add((top_op, GEOM_OP_EXT.norm, norm))
     units = {}
     for suffix, total in (("gradient", gradient), ("gradient-moment", moment)):
         if total is None:

@@ -308,7 +308,7 @@ class GEOM_OP_EXT(DefinedNamespace):
     LineLineToLinearDistance: URIRef
     LineOnLineProjection: URIRef
     PointBodyLineToLinearDistance: URIRef
-    VectorNorm: URIRef
+    EuclideanNorm: URIRef
     gradient: URIRef
     path: URIRef
     tangent: URIRef
@@ -440,6 +440,7 @@ class ALGO_EXT(DefinedNamespace):
     dividend: URIRef
     divisor: URIRef
     normalization: URIRef
+    norm: URIRef
 
     _extras = [
         "in",
@@ -650,10 +651,10 @@ class SLV_EXT(DefinedNamespace):
     VelocityConstraintSpecification: URIRef
     PoseConstraintSpecification: URIRef
     DirectionAligned: URIRef
-    InverseVelocityPseudoInverse: URIRef
-    InverseVelocityGivens: URIRef
-    InverseVelocityNullSpaceOptimization: URIRef
-    InverseVelocityWeightedDampedLeastSquares: URIRef
+    InverseVelocitySolver: URIRef
+    PseudoInverse: URIRef
+    DampedLeastSquares: URIRef
+    NullSpaceProjection: URIRef
     tolerance: URIRef
     damping: URIRef
 

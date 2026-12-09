@@ -51,7 +51,6 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityType,
     geo_prop,
     pose_frame_names,
-    quantity_axis_frame,
     scalar_type,
 )
 from motion_spec_dsl.classes.coordinates import const_value
@@ -372,7 +371,7 @@ def norm_view_node(em: Emission, view: View, owner) -> URIRef:
     The norm of a pose's position, taken across no direction, is the distance of the pose's `of`
     from its `wrt`: a `PoseToLinearDistance` writes it, and a `PoseToDirection` writes the unit
     direction it grows along, seen by the `wrt`; a controller of the distance pushes along that
-    direction. Any other norm is a `VectorNorm` over the 3-vector, across a direction when named.
+    direction. Any other norm is an `EuclideanNorm` over the 3-vector.
     """
     quantity = view.quantity
     vector = quantity.resolved if isinstance(quantity, WorldQuantity) else quantity
@@ -402,32 +401,20 @@ def norm_view_node(em: Emission, view: View, owner) -> URIRef:
     else:
         in_node = quantity.derived_uri(scalar_id(quantity, mapped_subspace, None))
         register_world_component_view(em, in_node, quantity, mapped_subspace, None, owner)
-    across = view.norm.across.quantity if view.norm.across is not None else None
-    if isinstance(across, ContextQuantity):
-        across = across.resolved
     if view.norm.across is not None:
-        if not isinstance(across, ContextQuantity) or across.type != QuantityType.Direction:
-            raise TextXSemanticError(
-                f"norm of '{vector.name}.{selected_subspace}' is taken across no direction", **get_location(view)
-            )
-        vector_frame = quantity_axis_frame(vector)
-        direction_frame = geo_prop(across.props, "as-seen-by")
-        if vector_frame != direction_frame:
-            raise TextXSemanticError(
-                f"norm of '{vector.name}.{selected_subspace}' across '{across.name}' -- the direction is "
-                f"seen by '{direction_frame}', the vector by '{vector_frame}'",
-                **get_location(view),
-            )
-    norm_scalar_id = norm_id(quantity, mapped_subspace, across.name if across is not None else None)
+        raise TextXSemanticError(
+            f"norm of '{vector.name}.{selected_subspace}' across '{view.norm.across.quantity.name}' -- "
+            "a norm across a direction is not supported yet",
+            **get_location(view),
+        )
+    norm_scalar_id = norm_id(quantity, mapped_subspace, None)
     norm_uri = quantity.derived_uri(norm_scalar_id)
     add_quantity(em, norm_uri, NORM_SCALAR_TYPES[scalar_type(quantity, mapped_subspace, None)])
     op_node = quantity.derived_uri(f"compute-{norm_scalar_id}")
     if op_node not in em.emitted_norm_ops:
         em.emitted_norm_ops.add(op_node)
-        em.graph.add((op_node, RDF.type, GEOM_OP_EXT.VectorNorm))
+        em.graph.add((op_node, RDF.type, GEOM_OP_EXT.EuclideanNorm))
         em.graph.add((op_node, GEOM_OP["in"], in_node))
-        if across is not None:
-            em.graph.add((op_node, GEOM_OP.direction, URIRef(across.uri)))
         em.graph.add((op_node, GEOM_OP_EXT.norm, norm_uri))
     return norm_uri
 
