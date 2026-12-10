@@ -654,17 +654,22 @@ class SLV_EXT(DefinedNamespace):
     InverseVelocitySolver: URIRef
     PseudoInverse: URIRef
     DampedLeastSquares: URIRef
+    WeightedLeastSquares: URIRef
+    SingularValueDecomposition: URIRef
+    SingularValueTruncation: URIRef
+    IterationLimited: URIRef
     NullSpaceProjection: URIRef
-    tolerance: URIRef
-    damping: URIRef
+    JointPostureOptimization: URIRef
+    target: URIRef
+    weights: URIRef
+    gain: URIRef
 
     _extras = [
-        "maximum-iterations",
-        "task-weights",
-        "joint-weights",
-        "nullspace-target",
-        "nullspace-weights",
-        "nullspace-gain",
+        "singular-value-threshold",
+        "max-iterations",
+        "damping-factor",
+        "task-space-weights",
+        "joint-space-weights",
     ]
 
     _NS = Namespace(f"{URI_SECORO_MM}/task/solver-specification#")

@@ -205,7 +205,7 @@ REJECTIONS = [
     pytest.param(
         MODES,
         [(IVK, "            algorithm: ivk nso\n")],
-        "requires nullspace-target, nullspace-weights",
+        "requires target, weights",
         id="ivk_method_missing_required_setting",
     ),
 ]
@@ -225,8 +225,8 @@ def test_an_ivk_method_is_the_solver_with_the_settings_it_states() -> None:
     """A scalar is a dimensionless quantity, the iteration count an integer, task weights a list."""
     source = MODES.read_text().replace(
         IVK,
-        "            algorithm: ivk wdls { damping: 0.05, maximum-iterations: 300,"
-        " task-weights: (1.0, 1.0, 1.0, 0.5, 0.5, 0.5) }\n",
+        "            algorithm: ivk wdls { damping-factor: 0.05, max-iterations: 300,"
+        " task-space-weights: (1.0, 1.0, 1.0, 0.5, 0.5, 0.5) }\n",
         1,
     )
     model = motion_spec_metamodel().model_from_str(source, file_name=str(MODES))
@@ -234,12 +234,19 @@ def test_an_ivk_method_is_the_solver_with_the_settings_it_states() -> None:
     solver = graph.value(predicate=RDF.type, object=SLV_EXT.DampedLeastSquares)
 
     assert solver is not None
-    assert (solver, RDF.type, SLV_EXT.InverseVelocitySolver) in graph
+    for solver_type in (
+        SLV_EXT.InverseVelocitySolver,
+        SLV_EXT.WeightedLeastSquares,
+        SLV_EXT.SingularValueDecomposition,
+        SLV_EXT.IterationLimited,
+    ):
+        assert (solver, RDF.type, solver_type) in graph
     assert (solver, RDF.type, SLV_EXT.PseudoInverse) not in graph
-    damping = graph.value(solver, SLV_EXT.damping)
+    assert (solver, RDF.type, SLV_EXT.SingularValueTruncation) not in graph
+    damping = graph.value(solver, SLV_EXT["damping-factor"])
     assert graph.value(damping, QUDT_SCHEMA.value).toPython() == 0.05
-    assert graph.value(solver, SLV_EXT["maximum-iterations"]).toPython() == 300
-    weights = Collection(graph, graph.value(solver, SLV_EXT["task-weights"]))
+    assert graph.value(solver, SLV_EXT["max-iterations"]).toPython() == 300
+    weights = Collection(graph, graph.value(solver, SLV_EXT["task-space-weights"]))
     assert [weight.toPython() for weight in weights] == [1.0, 1.0, 1.0, 0.5, 0.5, 0.5]
 
 

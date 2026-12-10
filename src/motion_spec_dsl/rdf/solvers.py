@@ -93,18 +93,41 @@ SERIAL_CHAIN_ALGORITHM_RDF = {
 
 # the inverse velocity types an `ivk` method composes on its solver node
 VELOCITY_IK_METHODS = {
-    "pinv": (SLV_EXT.PseudoInverse,),
-    "nso": (SLV_EXT.PseudoInverse, SLV_EXT.NullSpaceProjection),
-    "wdls": (SLV_EXT.DampedLeastSquares,),
+    "pinv": (SLV_EXT.PseudoInverse, SLV_EXT.SingularValueDecomposition),
+    "nso": (
+        SLV_EXT.PseudoInverse,
+        SLV_EXT.SingularValueDecomposition,
+        SLV_EXT.NullSpaceProjection,
+        SLV_EXT.JointPostureOptimization,
+    ),
+    "wdls": (
+        SLV_EXT.WeightedLeastSquares,
+        SLV_EXT.DampedLeastSquares,
+        SLV_EXT.SingularValueDecomposition,
+    ),
+}
+# the type a stated setting adds to the solver node
+VELOCITY_IK_SETTING_TYPES = {
+    "singular-value-threshold": SLV_EXT.SingularValueTruncation,
+    "max-iterations": SLV_EXT.IterationLimited,
 }
 # (settings the method takes, settings it needs): nso's constructor takes its target and weights
 VELOCITY_IK_SETTINGS = {
-    "pinv": ({"tolerance", "maximum-iterations"}, set()),
+    "pinv": ({"singular-value-threshold", "max-iterations"}, set()),
     "nso": (
-        {"tolerance", "maximum-iterations", "nullspace-target", "nullspace-weights", "nullspace-gain"},
-        {"nullspace-target", "nullspace-weights"},
+        {"singular-value-threshold", "max-iterations", "target", "weights", "gain"},
+        {"target", "weights"},
     ),
-    "wdls": ({"tolerance", "maximum-iterations", "damping", "task-weights", "joint-weights"}, set()),
+    "wdls": (
+        {
+            "singular-value-threshold",
+            "max-iterations",
+            "damping-factor",
+            "task-space-weights",
+            "joint-space-weights",
+        },
+        set(),
+    ),
 }
 
 
@@ -636,7 +659,7 @@ def emit_velocity_ik(em: Emission, solver: Any, solver_node: URIRef) -> None:
 
     Raises:
         TextXSemanticError: a setting the method does not take, one stated twice, a method's
-            required setting missing, or task weights that are not six.
+            required setting missing, or task-space weights that are not six.
     """
     velocity_ik = solver.velocity_ik
     method = velocity_ik.method
@@ -656,13 +679,15 @@ def emit_velocity_ik(em: Emission, solver: Any, solver_node: URIRef) -> None:
     for setting in velocity_ik.settings:
         predicate = SLV_EXT[setting.key]
         node = URIRef(f"{solver_node}-{setting.key}")
-        if setting.key == "maximum-iterations":
+        if setting.key in VELOCITY_IK_SETTING_TYPES:
+            em.graph.add((solver_node, RDF.type, VELOCITY_IK_SETTING_TYPES[setting.key]))
+        if setting.key == "max-iterations":
             em.graph.add((solver_node, predicate, Literal(int(const_value(setting.value)), datatype=XSD.integer)))
-        elif setting.key == "task-weights":
+        elif setting.key == "task-space-weights":
             if len(setting.weights) != 6:
                 raise TextXSemanticError(
-                    f"solver '{solver.name}' states {len(setting.weights)} task weights -- one per "
-                    "task axis, linear x, y, z then angular x, y, z",
+                    f"solver '{solver.name}' states {len(setting.weights)} task-space weights "
+                    "-- one per task axis, linear x, y, z then angular x, y, z",
                     **get_location(setting),
                 )
             Collection(em.graph, node, [Literal(const_value(weight), datatype=XSD.double) for weight in setting.weights])

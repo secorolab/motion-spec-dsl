@@ -184,10 +184,10 @@ VelocityIkMethodName: "pinv" | "nso" | "wdls" ;
 VelocityIkSetting:
       key=VelocityIkScalarKey ":" value=ConstExpr
     | key=VelocityIkJointKey ":" "{" joints+=JointGain[","] "}"
-    | key="task-weights" ":" "(" weights+=ConstExpr[","] ")"
+    | key="task-space-weights" ":" "(" weights+=ConstExpr[","] ")"
 ;
-VelocityIkScalarKey: "tolerance" | "maximum-iterations" | "damping" | "nullspace-gain" ;
-VelocityIkJointKey: "joint-weights" | "nullspace-target" | "nullspace-weights" ;
+VelocityIkScalarKey: "singular-value-threshold" | "max-iterations" | "damping-factor" | "gain" ;
+VelocityIkJointKey: "joint-space-weights" | "target" | "weights" ;
 
 SolverLimits:
     "limits" "{" entries+=TorqueLimit "}"
