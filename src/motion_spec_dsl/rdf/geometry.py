@@ -55,7 +55,7 @@ from motion_spec_dsl.classes.context import (
 )
 from motion_spec_dsl.classes.coordinates import const_value
 from motion_spec_dsl.classes.units import DSL_UNITS
-from motion_spec_dsl.policies import own_coordinate
+from motion_spec_dsl.policies import linked_component_coordinate
 from motion_spec_dsl.rdf.common import norm_id, scalar_id
 from motion_spec_dsl.rdf.emission import (
     Emission,
@@ -281,15 +281,15 @@ def emit_wrench_coordinate(
 
 
 def emit_coord_policies(em: Emission) -> None:
-    """Declare `own_coordinate` on every position and orientation relation pooling several
-    coordinates, once all coordinates are emitted: each pose coordinate names its own."""
+    """Declare `linked_component_coordinate` on every position and orientation relation pooling
+    several coordinates, once all coordinates are emitted: each pose coordinate names its own."""
     pooled = [relation for relation, coordinates in em.relation_coordinates.items() if len(coordinates) > 1]
     if not pooled:
         return
-    policy = URIRef(f"{get_py_pkg_info('motion_spec_dsl').purl}#{own_coordinate.__module__}.{own_coordinate.__name__}")
+    policy = URIRef(f"{get_py_pkg_info('motion_spec_dsl').purl}#{linked_component_coordinate.__module__}.{linked_component_coordinate.__name__}")
     em.graph.add((policy, RDF.type, URI_PY_TYPE_MODULE_ATTR))
-    em.graph.add((policy, URI_PY_PRED_MODULE_NAME, Literal(own_coordinate.__module__)))
-    em.graph.add((policy, URI_PY_PRED_ATTR_NAME, Literal(own_coordinate.__name__)))
+    em.graph.add((policy, URI_PY_PRED_MODULE_NAME, Literal(linked_component_coordinate.__module__)))
+    em.graph.add((policy, URI_PY_PRED_ATTR_NAME, Literal(linked_component_coordinate.__name__)))
     for relation in pooled:
         em.graph.add((relation, URI_GEOM_PRED_HAS_COORD_POLICY, policy))
 

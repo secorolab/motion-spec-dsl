@@ -205,9 +205,9 @@ def test_an_orientation_is_typed_as_scene_dsl_types_it(block, scene_spec) -> Non
             orientation_uri=URIRef("https://example.test/pose/orientation"),
             orientation_coord_uri=scene_coord,
             of_frame=SimpleNamespace(uri=URIRef("https://example.test/frame/of")),
-            wrt=SimpleNamespace(uri=URIRef("https://example.test/frame/wrt")),
             orientation=SimpleNamespace(spec=scene_spec, coord_type=block.split(" ")[0]),
         ),
+        SimpleNamespace(uri=URIRef("https://example.test/frame/wrt")),
     )
 
     discriminating = {

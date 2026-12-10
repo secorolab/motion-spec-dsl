@@ -2,13 +2,14 @@
 # SPDX-FileCopyrightText: 2026 SECORO AG (secoro.uni-bremen.de)
 # Author: Vamsi Kalagaturu
 """Coordinate-selection policies the DSL declares on its pooled relations
-(`geom-coord:has-coordinate-policy`), resolved by rdf-utils `select_coordinate`."""
+(`geom-coord:has-coordinate-policy`), resolved by rdf-utils `select_coords`."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from rdf_utils.constraints import ConstraintViolation
+from rdf_utils.models.geom_rel import OrientationModel, PoseModel, PositionModel
 from rdflib.graph import Graph
 from rdflib.term import URIRef
 
@@ -20,16 +21,15 @@ COMPONENT_LINKS: dict[str, URIRef] = {
 }
 
 
-def own_coordinate(
-    candidates: list[URIRef],
+def linked_component_coordinate(
+    relation: PositionModel | OrientationModel | PoseModel,
     *,
     graph: Graph,
-    relation: URIRef,
     coord_id: URIRef | None = None,
     component: str | None = None,
     **kwargs: Any,
-) -> URIRef:
-    """The candidate the asking pose coordinate COORD_ID links to as its COMPONENT
+) -> list[URIRef]:
+    """The coordinate of RELATION the asking pose coordinate COORD_ID links to as its COMPONENT
     ("position" or "orientation").
 
     A pooled relation's coordinates belong to different poses over the same frames; the pose
@@ -43,14 +43,14 @@ def own_coordinate(
     if coord_id is None or component not in COMPONENT_LINKS:
         raise ConstraintViolation(
             "geometry",
-            f"relation '{relation}' chooses among {candidates} for the pose coordinate that asks "
-            f"-- called for '{coord_id}' and component '{component}'",
+            f"relation '{relation.id}' chooses among {relation.coordinate_ids} for the pose "
+            f"coordinate that asks -- called for '{coord_id}' and component '{component}'",
         )
     chosen = graph.value(coord_id, COMPONENT_LINKS[component], any=False)
-    if chosen not in candidates:
+    if chosen not in relation.coordinate_ids:
         raise ConstraintViolation(
             "geometry",
             f"pose coordinate '{coord_id}' links {component} coordinate '{chosen}', which is not "
-            f"one of relation '{relation}': {candidates}",
+            f"one of relation '{relation.id}': {relation.coordinate_ids}",
         )
-    return chosen
+    return [chosen]
