@@ -74,18 +74,10 @@ RealWorldPlatform:
 ;
 
 DeviceBinding:
-    "<" target=[OBJECT|FQN] ">" "realized" "by" device=DeviceKind
-;
-
-DeviceKind:
-    "KinovaGen3-2F85" | "KinovaGen3" | "Robotiq2F85" | "RobotiqFT300s" | "KeloDrive"
+    "<" target=[OBJECT|FQN] ">" "realized" "by" device=IRI_TRUNK
 ;
 
 SimulationPlatform:
     kind="simulation"
-        "{" "name" ":" name=SimulatorKind "}"
-;
-
-SimulatorKind:
-    "MuJoCo"
+        "{" "name" ":" name=IRI_TRUNK "}"
 ;
