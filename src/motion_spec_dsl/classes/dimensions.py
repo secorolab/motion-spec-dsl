@@ -96,32 +96,27 @@ SUBSPACE_TYPE: dict[str, QuantityType] = {
 class DimensionError(ValueError):
     """Dimension inference failed for a quantity-expression subexpression."""
 
-    def __init__(self, message: str, expr: object) -> None:
-        super().__init__(message)
-        self.expr = expr
 
-
-def pose_subspace_type(subspace, axis, leaf) -> QuantityType:
+def pose_subspace_type(subspace, axis) -> QuantityType:
     if subspace is None:
         return QuantityType.Pose
     if subspace == "position":
         return QuantityType.Distance if axis is not None else QuantityType.Position
     if subspace == "orientation":
         return QuantityType.Angle if axis is not None else QuantityType.Orientation
-    raise DimensionError(f"a pose has no '{subspace}' subspace", leaf)
+    raise DimensionError(f"a pose has no '{subspace}' subspace")
 
 
-def selected_subspace_type(subspace, axis, leaf, whole_label: str) -> QuantityType:
+def selected_subspace_type(subspace, axis, whole_label: str) -> QuantityType:
     if subspace is None:
         raise DimensionError(
             f"a whole {whole_label} is not supported in a quantity expression -- "
-            "select a scalar subspace axis",
-            leaf,
+            "select a scalar subspace axis"
         )
     if axis is None:
-        raise DimensionError("select a scalar subspace axis", leaf)
+        raise DimensionError("select a scalar subspace axis")
     if subspace not in SUBSPACE_TYPE:
-        raise DimensionError(f"a {whole_label} has no '{subspace}' subspace", leaf)
+        raise DimensionError(f"a {whole_label} has no '{subspace}' subspace")
     return SUBSPACE_TYPE[subspace]
 
 
@@ -131,39 +126,38 @@ def leaf_type(leaf) -> QuantityType:
     if bare is not None:
         unit = DSL_UNITS.get(bare.unit)
         if unit is None or unit.vector is None:
-            raise DimensionError(f"'{bare.unit}' has no known dimension", leaf)
+            raise DimensionError(f"'{bare.unit}' has no known dimension")
         return VECTOR_QUANTITY_TYPE.get(unit.vector, QuantityType.Dimensionless)
     quantity, subspace, axis = leaf.quantity, leaf.subspace, leaf.axis
     if isinstance(quantity, WorldQuantity):
         if quantity.type in JOINT_SCALAR_TYPES:
             return JOINT_SCALAR_TYPES[quantity.type]
         if quantity.type == WorldQuantityType.Pose:
-            return pose_subspace_type(subspace, axis, leaf)
-        return selected_subspace_type(subspace, axis, leaf, str(quantity.type))
+            return pose_subspace_type(subspace, axis)
+        return selected_subspace_type(subspace, axis, str(quantity.type))
     if not isinstance(quantity, ContextQuantity):
-        raise DimensionError("expression leaf resolves to no quantity", leaf)
-    return context_leaf_type(leaf, quantity.resolved, subspace, axis)
+        raise DimensionError("expression leaf resolves to no quantity")
+    return context_leaf_type(quantity.resolved, subspace, axis)
 
 
-def context_leaf_type(leaf, quantity, subspace, axis) -> QuantityType:
+def context_leaf_type(quantity, subspace, axis) -> QuantityType:
     """The kind of a leaf reading a context QUANTITY: an axis component, a pose part, a subspace, or its type."""
     quantity_type = quantity.type
     if isinstance(quantity_type, ReferenceGeneratorType):
         raise DimensionError(
             f"'{quantity.name}' is a {quantity_type} reference generator -- "
-            "an expression combines quantities",
-            leaf,
+            "an expression combines quantities"
         )
     if subspace is None and axis is not None:
         if quantity_type not in VECTOR_COMPONENT_TYPE:
-            raise DimensionError(f"a {quantity_type} has no axis components", leaf)
+            raise DimensionError(f"a {quantity_type} has no axis components")
         return VECTOR_COMPONENT_TYPE[quantity_type]
     if quantity_type == QuantityType.Pose:
-        return pose_subspace_type(subspace, axis, leaf)
+        return pose_subspace_type(subspace, axis)
     if quantity_type in UNSUPPORTED_CONTEXT_TYPES:
-        return selected_subspace_type(subspace, axis, leaf, str(quantity_type))
+        return selected_subspace_type(subspace, axis, str(quantity_type))
     if subspace is not None:
-        raise DimensionError(f"a {quantity_type} has no '{subspace}' subspace", leaf)
+        raise DimensionError(f"a {quantity_type} has no '{subspace}' subspace")
     return quantity_type
 
 
@@ -182,8 +176,7 @@ def infer(expr) -> QuantityType:
             if not is_same_kind:
                 raise DimensionError(
                     f"'{first}' and '{other}' cannot be added or subtracted -- "
-                    "they are different kinds of quantity",
-                    node,
+                    "they are different kinds of quantity"
                 )
         # a sum of one kind is that kind; of several, the kind their shared dimension names
         if is_geometry or all(other == first for other in operand_types[1:]):
@@ -196,13 +189,12 @@ def infer(expr) -> QuantityType:
         and divisor.bare is not None
         and divisor.bare.value == 0.0
     ):
-        raise DimensionError("division by zero", node)
+        raise DimensionError("division by zero")
     for quantity_type in operand_types:
         if quantity_type in GEOMETRY_TYPES:
             raise DimensionError(
                 f"'{quantity_type}' is a geometry kind -- multiply and divide need a scalar "
-                "subspace axis on each operand",
-                node,
+                "subspace axis on each operand"
             )
     vectors = [DIMENSION_VECTOR[quantity_type] for quantity_type in operand_types]
     if node.op == "multiply":
@@ -211,7 +203,6 @@ def infer(expr) -> QuantityType:
         vector = tuple(a - b for a, b in zip(vectors[0], vectors[1]))
     if vector not in VECTOR_QUANTITY_TYPE:
         raise DimensionError(
-            f"dimension {vector} from '{node.op}' of {operand_types} names no known quantity kind",
-            node,
+            f"dimension {vector} from '{node.op}' of {operand_types} names no known quantity kind"
         )
     return VECTOR_QUANTITY_TYPE[vector]

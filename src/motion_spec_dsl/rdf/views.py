@@ -25,12 +25,10 @@ from motion_spec_dsl.classes.context import (
     GEOMETRIC_DISTANCE_RELATION,
     QuantityType,
     WorldQuantityType,
-    geo_prop,
     scalar_type,
     seen_by_frame,
     stated_pose_frames,
 )
-from motion_spec_dsl.classes.motion_spec import GuardedMotion
 from motion_spec_dsl.rdf.common import (
     alignment_id,
     scalar_id,
@@ -73,20 +71,7 @@ ANGLE_RELATION_TYPES: dict[ViewForm | None, URIRef] = {
 }
 
 
-def emit_pose_scalar(em: Emission, motion: GuardedMotion, quantity: Any) -> None:
-    """A pose quantity's whole-pose scalar, framed by its of and wrt frames when it states both."""
-    pose_scalar = quantity.derived_uri(scalar_id(quantity, "pose", None))
-    add_quantity(em, pose_scalar, QuantityType.Pose)
-    of_name = geo_prop(quantity.props, "of")
-    wrt_name = geo_prop(quantity.props, "wrt")
-    seen_by = geo_prop(quantity.props, "as-seen-by") or wrt_name
-    if of_name and wrt_name:
-        em.graph.add((pose_scalar, GEOM_REL.of, URIRef(of_name)))
-        em.graph.add((pose_scalar, GEOM_REL["with-respect-to"], URIRef(wrt_name)))
-        em.graph.add((pose_scalar, GEOM_COORD["as-seen-by"], URIRef(seen_by)))
-
-
-def emit_axis_view(em: Emission, motion: GuardedMotion, quantity: Any, subspace: str | None, axis: str, seen: set) -> None:
+def emit_axis_view(em: Emission, quantity: Any, subspace: str | None, axis: str, seen: set) -> None:
     """The scalar one axis of QUANTITY's subspace reads and the map:View exposing it, unless SEEN holds it."""
     if subspace is None or (quantity.name, subspace, axis) in seen:
         return
@@ -108,57 +93,31 @@ def emit_axis_view(em: Emission, motion: GuardedMotion, quantity: Any, subspace:
         map_view(em, view, world_view.view_type, URIRef(quantity.uri), scalar_node, MAP[world_view.subspace], axis)
 
 
-def emit_constraint_view(em: Emission, motion: GuardedMotion, spec: ConstraintSpecification, quantity: Any, seen: set) -> None:
-    """The scalar and map:View of the subspace SPEC views on QUANTITY, unless SEEN already holds them.
+def emit_constraint_view(em: Emission, spec: ConstraintSpecification, quantity: Any, seen: set) -> None:
+    """The scalar and map:View of the axis SPEC views on QUANTITY, unless SEEN already holds them.
 
-    An unaxed pose rotation has none here: the constraint reads the pose's orientation view.
+    A view naming no axis has none here: the constraint reads the quantity or its part's view.
     """
-    subspace = spec.view_subspace
-    axis = str(spec.view.axis) if spec.view.axis is not None else None
-    is_pose = quantity.type == WorldQuantityType.Pose
-    # a norm names no axis: the sweep below skips it
     if spec.view_form == ViewForm.Norm:
         # a speed driven along its controller's direction reads that velocity, not the norm
         if spec in em.gradient_nodes:
             return
         # view_node emits a norm once; only a pose position's distance has a direction
-        direction = em.norm_directions.get(view_node(em, spec.view, motion))
+        direction = em.norm_directions.get(view_node(em, spec.view))
         if direction is not None:
             em.gradient_nodes[spec] = direction
         return
-    if is_pose and subspace == "rotation" and axis is None:
-        return
-    if is_pose and subspace == "pose":
-        if (quantity.name, "pose", None) not in seen:
-            seen.add((quantity.name, "pose", None))
-            emit_pose_scalar(em, motion, quantity)
-        return
-    if is_pose and subspace in {"position", "orientation"} and axis is None:
-        if (quantity.name, subspace, None) not in seen:
-            seen.add((quantity.name, subspace, None))
-            view_node(em, spec.view, motion)
-        return
-    if axis is not None:
-        emit_axis_view(em, motion, quantity, subspace, axis, seen)
+    if spec.view.axis is not None:
+        emit_axis_view(em, quantity, spec.view_subspace, str(spec.view.axis), seen)
 
 
-def emit_scalar_views(
-    em: Emission, motion: GuardedMotion, constraints: list[ConstraintSpecification], world_quantities: dict
-) -> None:
-    """The scalar and map:View of each subspace a constraint views, once per motion."""
+def emit_scalar_views(em: Emission, constraints: list[ConstraintSpecification], world_quantities: dict) -> None:
+    """The scalar and map:View of each axis a constraint views, once per motion."""
     seen = set()
     for spec in constraints:
         quantity = resolve_constraint_quantity(em, spec, world_quantities)
         if quantity is not None:
-            emit_constraint_view(em, motion, spec, quantity, seen)
-    for spec in constraints:
-        quantity = resolve_constraint_quantity(em, spec, world_quantities)
-        if quantity is None:
-            continue
-        subspace = spec.view_subspace
-        axis = str(spec.view.axis) if spec.view.axis is not None else None
-        if scalar_type(quantity, subspace, None) in (QuantityType.Angle, QuantityType.PlaneAngle):
-            add_quantity(em, quantity.derived_uri(scalar_id(quantity, subspace, axis)), scalar_type(quantity, subspace, axis))
+            emit_constraint_view(em, spec, quantity, seen)
 
 
 def distance_relation(
@@ -183,7 +142,6 @@ def emit_map_operations(
     em: Emission, motion, constraints: list[ConstraintSpecification], world_quantities: dict
 ) -> None:
     """The geometry operators computing each constraint's scalar from the poses and directions it reads."""
-    angle_ops = set()
     for spec in constraints:
         quantity = resolve_constraint_quantity(em, spec, world_quantities)
         if quantity is None or quantity.type != WorldQuantityType.Pose:
@@ -193,9 +151,6 @@ def emit_map_operations(
             continue
         axis = str(spec.view.axis)
         angle_id = scalar_id(quantity, subspace, axis)
-        if angle_id in angle_ops:
-            continue
-        angle_ops.add(angle_id)
         op_node = motion.derived_uri(f"compute-{angle_id}")
         em.graph.add((op_node, RDF.type, GEOM_OP.PoseToAngleAroundAxis))
         em.graph.add((op_node, GEOM_OP.pose, URIRef(quantity.uri)))
@@ -231,9 +186,10 @@ def emit_angle_op(em: Emission, motion, spec: ConstraintSpecification, world_qua
     """An angle between directions or planes: the rotated operand, the angle, and its gradient or error."""
     plan = angle_plan(em, spec, world_quantities)
     angle_id = alignment_id(plan.target, spec)
-    if angle_id not in em.emitted_angle_ops:
-        em.emitted_angle_ops[angle_id] = emit_angle_operators(em, motion, spec, plan, angle_id)
-    gradient_node = em.emitted_angle_ops[angle_id]
+    angle_node = plan.target.derived_uri(angle_id)
+    if angle_node not in em.emitted_angle_ops:
+        em.emitted_angle_ops[angle_node] = emit_angle_operators(em, motion, spec, plan, angle_id)
+    gradient_node = em.emitted_angle_ops[angle_node]
     if gradient_node is not None:
         em.gradient_nodes[spec] = gradient_node
 
@@ -383,7 +339,8 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         em.graph.add((parameter_node, QUDT_SCHEMA.unit, QUDT_UNIT.UNITLESS))
         speed_node = path.derived_uri(f"{path.name}-along-speed")
         add_quantity(em, speed_node, QuantityType.LinearVelocity)
-        em.followed_paths[path] = (parameter_node, speed_node)
+        directions = {term: path.derived_uri(f"{path.name}-{term}") for term in ("tangent", "normal-a", "normal-b")}
+        em.followed_paths[path] = (parameter_node, speed_node, directions)
         em.graph.add((projection_node, RDF.type, GEOM_OP_EXT.PathProjection))
         em.graph.add((projection_node, GEOM_OP_EXT.path, path_node))
         em.graph.add((projection_node, GEOM_OP.pose, URIRef(moved_pose.uri)))
@@ -392,7 +349,6 @@ def emit_path_following(em: Emission, constraints: list[ConstraintSpecification]
         em.graph.add((frame_node, RDF.type, GEOM_OP_EXT.PathTangentFrame))
         em.graph.add((frame_node, GEOM_OP_EXT.path, path_node))
         em.graph.add((frame_node, GEOM_OP_EXT["path-parameter"], parameter_node))
-        directions = {term: path.derived_uri(f"{path.name}-{term}") for term in ("tangent", "normal-a", "normal-b")}
         for term, direction_node in directions.items():
             em.graph.add((direction_node, RDF.type, QUDT_SCHEMA.Quantity))
             emit_direction_coordinate(em, direction_node, as_seen_by)

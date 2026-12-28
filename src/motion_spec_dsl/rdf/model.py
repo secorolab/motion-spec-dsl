@@ -20,7 +20,6 @@ from rdf_utils.models.vocab import (
     URI_GEOM_TYPE_POSITION,
     URI_GEOM_TYPE_POSITION_COORD,
     URI_GEOM_TYPE_POSITION_REF,
-    URI_QUDT_QK_LENGTH,
 )
 from rdf_utils.namespace import NS_MM_QUDT_UNIT as QUDT_UNIT
 from rdflib import URIRef
@@ -118,28 +117,18 @@ WORLD_SPECS: dict[WorldQuantityType, WorldSpec] = {
         },
     ),
     WorldQuantityType.Wrench: WorldSpec(
-        (
-            QUDT_SCHEMA.Quantity,
-            RBDYN_ENT.Wrench,
-            RBDYN_COORD.WrenchCoordinate,
-            GEOM_COORD.VectorXYZ,
-        ),
-        (QUDT_QKIND.Torque, QUDT_QKIND.Force),
-        (QUDT_UNIT["N-M"], QUDT_UNIT.N),
+        (),
+        (),
+        (),
         {
             "torque": WorldView("torque", MAP_EXT.WrenchCoordinateView),
             "force": WorldView("force", MAP_EXT.WrenchCoordinateView),
         },
     ),
     WorldQuantityType.Pose: WorldSpec(
-        (
-            QUDT_SCHEMA.Quantity,
-            GEOM_REL.Pose,
-            GEOM_COORD.PoseCoordinate,
-            GEOM_COORD.VectorXYZ,
-        ),
-        (QUDT_QKIND.PlaneAngle, URI_QUDT_QK_LENGTH),
-        (QUDT_UNIT["RAD"], QUDT_UNIT.M),
+        (),
+        (),
+        (),
         {
             "rotation": WorldView("rotation", MAP_EXT.PoseCoordinateView),
             "distance": WorldView("position", MAP_EXT.PoseCoordinateView),

@@ -247,5 +247,3 @@ def binary_view_carrier(constraint: ConstraintSpecification, world_quantities: d
             **get_location(binary),
         )
     return WorldQuantity(motion, WorldQuantityType.Pose, stem, origin.props)
-
-

@@ -41,7 +41,7 @@ ktree (ns=hod_mjc) arm2_tree {
     }
 }
 
-// The two arms on their table, as common/dual_arm_table.scenex has them, plus where the cube rests
+// The two arms on their table, plus where the cube rests
 // before the pick, where it is handed over and where it rests after the place: the spots the
 // acceptance criteria hold the cube to.
 ktree (ns=hod_mjc) world_tree {

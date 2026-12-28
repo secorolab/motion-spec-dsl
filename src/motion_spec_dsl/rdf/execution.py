@@ -16,10 +16,11 @@ from rdflib.term import Literal, URIRef
 from textx import get_location
 from textx.exceptions import TextXSemanticError
 
-from motion_spec_dsl.classes.motion_spec import ExecutionContext, Model
+from motion_spec_dsl.classes.motion_spec import ExecutionContext
 from motion_spec_dsl.classes.ros import RosActionServerDecl, RosSubscriptionDecl
+from motion_spec_dsl.classes.scoping import fqn
 from motion_spec_dsl.classes.units import DSL_UNITS
-from motion_spec_dsl.rdf.emission import Emission, emit_scalar_quantity
+from motion_spec_dsl.rdf.emission import Emission, emit_ros_interface, emit_scalar_quantity
 from motion_spec_dsl.rdf.geometry import view_node
 from motion_spec_dsl.vocab import EXEC, ROS, SENSORS, SOSA
 
@@ -27,17 +28,9 @@ from motion_spec_dsl.vocab import EXEC, ROS, SENSORS, SOSA
 def emit_ros_action_server(em: Emission, server: RosActionServerDecl) -> None:
     """The action goals arrive on, a member of the exec-context serving it, and its goal status."""
     node = URIRef(server.uri)
-    em.graph.add((node, RDF.type, ROS.Action))
-    em.graph.add((node, ROS["channel-name"], Literal(server.channel_name)))
-    em.graph.add((node, ROS["type-name"], Literal(server.type_name)))
+    emit_ros_interface(em, node, ROS.Action, server)
     em.graph.add((URIRef(f"{server.uri}.status"), PROV.wasDerivedFrom, node))
-    contexts = [
-        spec
-        for included in em.included_models
-        if isinstance(included, Model)
-        for spec in included.specs
-        if isinstance(spec, ExecutionContext)
-    ]
+    contexts = em.execution_contexts
     if len(contexts) != 1:
         raise TextXSemanticError(
             f"action server '{server.name}' is served by {len(contexts)} exec-contexts -- a "
@@ -50,9 +43,7 @@ def emit_ros_action_server(em: Emission, server: RosActionServerDecl) -> None:
 def emit_ros_subscription(em: Emission, subscription: RosSubscriptionDecl) -> None:
     """A topic the model reads: its channel, its message, and the camera whose images it carries."""
     node = URIRef(subscription.uri)
-    em.graph.add((node, RDF.type, ROS.Topic))
-    em.graph.add((node, ROS["channel-name"], Literal(subscription.channel_name)))
-    em.graph.add((node, ROS["type-name"], Literal(subscription.type_name)))
+    emit_ros_interface(em, node, ROS.Topic, subscription)
     for camera in subscription.cameras:
         em.graph.add((node, SOSA.hasFeatureOfInterest, URIRef(str(camera.ref.uri))))
 
@@ -61,9 +52,7 @@ def emit_ros_standing_publisher(em: Emission, publisher: Any) -> None:
     """A topic published for the whole run at its rate, held by the execution context, not a motion."""
     topic_uri = publisher.topic.uri
     node = URIRef(topic_uri)
-    em.graph.add((node, RDF.type, ROS.Topic))
-    em.graph.add((node, ROS["channel-name"], Literal(publisher.topic.channel_name)))
-    em.graph.add((node, ROS["type-name"], Literal(publisher.topic.type_name)))
+    emit_ros_interface(em, node, ROS.Topic, publisher.topic)
     for index, entry in enumerate(publisher.entries):
         row = URIRef(f"{topic_uri}.e{index}")
         em.graph.add((node, RDFS.member, row))
@@ -77,17 +66,11 @@ def emit_ros_standing_publisher(em: Emission, publisher: Any) -> None:
         row = URIRef(f"{topic_uri}.f{index}")
         em.graph.add((node, RDFS.member, row))
         em.graph.add((row, ROS["field-path"], Literal(assignment.field_path)))
-        em.graph.add((row, RDF.value, view_node(em, assignment, publisher)))
-    contexts = [
-        spec
-        for included in em.included_models
-        if isinstance(included, Model)
-        for spec in included.specs
-        if isinstance(spec, ExecutionContext)
-    ]
+        em.graph.add((row, RDF.value, view_node(em, assignment)))
+    contexts = em.execution_contexts
     if len(contexts) > 1:
         raise TextXSemanticError(
-            f"publisher '{publisher.name}' is deployed by {len(contexts)} exec-contexts -- a "
+            f"publisher '{publisher.topic.name}' is deployed by {len(contexts)} exec-contexts -- a "
             "model is deployed by one",
             **get_location(contexts[1]),
         )
@@ -124,12 +107,8 @@ def emit_execution_context(em: Emission, context: ExecutionContext) -> None:
             em.graph.add((node, SSN.deployedSystem, URIRef(modelled_agent.agn.uri)))
         return
     for binding in context.platform.devices:
-        parts, element = [], binding.target
-        while element is not None and getattr(element, "name", None):
-            parts.append(element.name)
-            element = getattr(element, "parent", None)
         # every named ancestor: two targets sharing a name and a parent's name stay apart
-        device_name = "-".join(reversed(parts))
+        device_name = fqn(binding.target).replace(".", "-")
         device = URIRef(f"{context.uri}.{device_name}")
         em.graph.add((device, RDF.type, SSN.System))
         em.graph.add((device, SDO.model, Literal(binding.device)))

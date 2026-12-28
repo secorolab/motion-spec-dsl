@@ -3,20 +3,18 @@
 # Author: Vamsi Kalagaturu
 """Rules only the local SHACL extensions check: no DSL validation states them."""
 
+import pyshacl
 import pytest
+from rdf_utils.namespace import NS_MM_GEOM_COORD as GEOM_COORD
+from rdf_utils.namespace import NS_MM_QUDT as QUDT
+from rdf_utils.namespace import NS_MM_QUDT_QTY as QKIND
+from rdf_utils.namespace import NS_MM_QUDT_UNIT as UNIT
 from rdf_utils.namespace import URL_SECORO_MM
 from rdf_utils.resolver import install_resolver
 from rdflib import RDF, Graph, Literal, Namespace, URIRef
-from rdflib.namespace import SH, XSD
+from rdflib.namespace import SH, TIME, XSD
 
-pyshacl = pytest.importorskip("pyshacl")
-
-QUDT = Namespace("http://qudt.org/schema/qudt/")
-QKIND = Namespace("http://qudt.org/vocab/quantitykind/")
-GEOM_COORD = Namespace("https://comp-rob2b.github.io/metamodels/geometry/coordinates#")
 GEOM_PATH = Namespace("https://secorolab.github.io/metamodels/geometry/path#")
-TIME = Namespace("http://www.w3.org/2006/time#")
-UNIT = Namespace("http://qudt.org/vocab/unit/")
 FOCUS = URIRef("urn:test:focus")
 DURATION = [(RDF.type, TIME.Duration), (QUDT.hasQuantityKind, QKIND.Time)]
 SECONDS = (QUDT.value, Literal(0.01, datatype=XSD.double))

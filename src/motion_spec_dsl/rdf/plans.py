@@ -91,7 +91,7 @@ class GeometricDistancePlan:
     """A Table II expression's operator, operands and carrier.
 
     A point operator carries a `direction`; a line-line one a `pose` difference of its two
-    origin poses `diff_in1`/`diff_in2`.
+    origin poses.
     """
 
     op_type: str
@@ -99,40 +99,12 @@ class GeometricDistancePlan:
     in2: str
     direction: str | None
     pose: str | None
-    diff_in1: str | None
-    diff_in2: str | None
     # point origin (ops 1-3) or the two lines (ops 4-5)
     relation_a: str
     relation_b: str
     # point frame (ops 1-3) or shared direction frame (ops 4-5)
     gradient_frame: str
     target: WorldQuantity
-
-
-@dataclass(frozen=True)
-class ReferencePlan:
-    """The reference a constraint is held to, and what writes it while the motion runs.
-
-    The constraint emitter records one per constraint as it decides the reference, and anything
-    emitted later (a handler's controllers) reads it here instead of from the graph.
-
-    - `stated`: the node the model writes down: a literal, a quantity or a view of one, a
-      duration, or a goal status. Its value is fixed for the run, or read from the deployment
-      config or a snapshot when the quantity says so. None when only a generator writes it.
-    - `path`: the view of a path evaluator's output, for a constraint held `on` a path.
-    - `profile`: a velocity profile's output, shaping the reference toward `stated` (or toward
-      the profile's own top speed along a path).
-    - `admittance`: an admittance filter's output, yielding the reference to the measured
-      force. It supersedes a profile.
-    - `reference`: what the constraint's `cstr:reference-value` holds: the last of the
-      generators above that applies, else `stated`.
-    """
-
-    stated: URIRef | None
-    path: URIRef | None
-    profile: URIRef | None
-    admittance: URIRef | None
-    reference: URIRef
 
 
 def derived_scalar_spec(em: Emission, quantity: ContextQuantity) -> ConstraintSpecification:
@@ -292,17 +264,7 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
     a_ref, b_ref = binary.left, binary.right
     table = GEOMETRIC_DISTANCE_OPS if spec.view_form == ViewForm.DistanceFrom else GEOMETRIC_PROJECTION_OPS
     op_type = table[(geometric_operand_kind(a_ref), geometric_operand_kind(b_ref))]
-    expr = spec.expr
-    drives_to_zero = (
-        isinstance(expr, EqualityConstraint) and expr.reference.bare is not None and expr.reference.bare.value == 0.0
-    ) or (
-        isinstance(expr, BilateralConstraint)
-        and expr.lower.bare is not None
-        and expr.upper.bare is not None
-        and expr.lower.bare.value == 0.0
-        and expr.upper.bare.value == 0.0
-    )
-    if spec.view_form == ViewForm.DistanceFrom and op_type in UNSIGNED_GEOMETRIC_DISTANCE_OPS and drives_to_zero:
+    if spec.view_form == ViewForm.DistanceFrom and op_type in UNSIGNED_GEOMETRIC_DISTANCE_OPS and spec.drives_to_zero:
         raise TextXSemanticError(
             f"'{spec.name}' drives an unsigned distance to zero, where its derivative is "
             "undefined -- state the coincidence as signed projections",
@@ -353,8 +315,6 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
             in2=str(primitive_direction.uri),
             direction=None,
             pose=str(pose_diff),
-            diff_in1=str(origin_a.uri),
-            diff_in2=str(origin_b.uri),
             relation_a=str(line_a.uri),
             relation_b=str(primitive.uri),
             gradient_frame=frame,
@@ -383,8 +343,6 @@ def geometric_distance_plan(em: Emission, spec: ConstraintSpecification, world_q
         in2=str(origin.uri),
         direction=str(primitive_direction.uri),
         pose=None,
-        diff_in1=None,
-        diff_in2=None,
         relation_a=str(em.scene_frames[str(point_of)].origin_uri),
         relation_b=str(primitive.uri),
         gradient_frame=point_wrt,

@@ -27,7 +27,6 @@ from motion_spec_dsl.classes.constraints import (
     ViewForm,
 )
 from motion_spec_dsl.classes.context import (
-    JOINT_SCALAR_TYPES,
     ContextQuantity,
     QuantityType,
     SubSpace,
@@ -42,7 +41,6 @@ from motion_spec_dsl.classes.motion_spec import GuardedMotion
 from motion_spec_dsl.classes.views import constraint_kind
 from motion_spec_dsl.rdf.common import AXIS_VECTORS
 from motion_spec_dsl.rdf.emission import Emission, add_quantity
-from motion_spec_dsl.rdf.expressions import emit_context_ref_node
 from motion_spec_dsl.rdf.geometry import (
     emit_direction_coordinate,
     emit_wrench_coordinate,
@@ -50,7 +48,6 @@ from motion_spec_dsl.rdf.geometry import (
 )
 from motion_spec_dsl.rdf.handlers import emit_saturation, error_quantity
 from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
-from motion_spec_dsl.rdf.quantities import path_geometry_node
 from motion_spec_dsl.vocab import (
     AGN,
     ALGO_EXT,
@@ -136,7 +133,6 @@ def emit_force_command_wrench(
     controller: ControllerEntry,
     spec: ConstraintSpecification,
     quantity: Any,
-    motion: GuardedMotion,
 ) -> URIRef:
     """A force controller's command wrench, from its control signal along an axis or a runtime direction.
 
@@ -226,7 +222,6 @@ def emit_moment_command_wrench(
     quantity: Any,
     command,
     handler: ConstraintHandler,
-    motion: GuardedMotion,
 ) -> URIRef:
     """A moment controller's command wrench: one couple per commanded angular axis, summed.
 
@@ -241,8 +236,6 @@ def emit_moment_command_wrench(
     axes = [axis for _subspace, axis in command.controlled_axes if axis is not None]
     if expression_plan is not None or (spec.view_form == ViewForm.Alignment and not spec.alignment_is_pointwise):
         axes = []
-    position_node = controller.derived_uri(f"position-moment-{controller.name}")
-    emit_zero_position_coordinate(em, position_node, em.scene_frames[str(as_seen_by)].origin_uri, as_seen_by)
     couples = []
     if not axes:
         if expression_plan is not None:
@@ -311,7 +304,8 @@ class AxisConstraintForm(NamedTuple):
 
 
 class DrivenAxis(NamedTuple):
-    """One direction a controller drives: a frame axis, or a direction recomputed every cycle."""
+    """One direction a controller drives: a frame axis, or a direction recomputed every cycle, a
+    path's named by its term and a gradient unnamed."""
 
     subspace: str
     axis: str | None
@@ -349,36 +343,24 @@ def emit_axis_constraint_spec(
     member's payload the controller's control signal for that axis.
 
     A member is aligned with a frame axis, or acts along a direction recomputed every cycle: the
-    path's tangent or normals for a path follower, the gradient of the operator writing the
-    constrained quantity otherwise.
+    path's tangent or normals for a path follower, the gradient of the constrained quantity
+    otherwise.
     """
-    graph = em.graph
     command = controller.command
     constraint = command.constraint
+    expression_plan = em.expression_plans.get(em.constraint_quantities.get(constraint))
+    gradient = em.gradient_nodes.get(constraint)
+    if gradient is None and expression_plan is not None:
+        gradient = expression_plan.gradient
     followed = constraint.view.moving or constraint.view.on
-    tangent_frame = None
-    if followed is not None:
-        tangent_frame = next(
-            frame
-            for frame in graph.subjects(GEOM_OP_EXT.path, path_geometry_node(followed.path.quantity.resolved))
-            if (frame, RDF.type, GEOM_OP_EXT.PathTangentFrame) in graph
-        )
-    constrained = graph.value(graph.value(URIRef(controller.uri), CSTR_HDL.constraint), CSTR.quantity)
-    gradient = em.gradient_nodes.get(constraint) or next(
-        (
-            graph.value(op, GEOM_OP_EXT.gradient)
-            for op, _predicate in graph.subject_predicates(constrained)
-            if (op, GEOM_OP_EXT.gradient, None) in graph
-        ),
-        None,
-    )
+    path_terms = ()
     if constraint.view.moving is not None:
-        axes = (DrivenAxis("linear", None, graph.value(tangent_frame, GEOM_OP_EXT.tangent)),)
+        path_terms = ("tangent",)
     elif constraint.view.on is not None and constraint.view.subspace == SubSpace.Position:
-        axes = tuple(
-            DrivenAxis("linear", None, graph.value(tangent_frame, GEOM_OP_EXT[term]))
-            for term in ("normal-a", "normal-b")
-        )
+        path_terms = ("normal-a", "normal-b")
+    if path_terms:
+        _parameter, _speed, directions = em.followed_paths[followed.path.quantity.resolved]
+        axes = tuple(DrivenAxis("linear", term, directions[term]) for term in path_terms)
     elif gradient is not None:
         axes = (DrivenAxis(COMMANDED_SUBSPACE_BY_KIND[constraint_kind(constraint)], None, gradient),)
     elif command.controlled_axes:
@@ -390,17 +372,16 @@ def emit_axis_constraint_spec(
     em.graph.add((spec_node, PROV.wasDerivedFrom, URIRef(controller.uri)))
     attached = quantity if constraint.view.moving is None else constraint.view.moving.moved
     attached_to = geo_prop(attached.props, "of") if isinstance(attached, WorldQuantity) else None
-    expression_plan = em.expression_plans.get(em.constraint_quantities.get(command.constraint))
     if attached_to is None and expression_plan is not None:
         attached_to = expression_plan.frame
     if attached_to is not None:
         em.graph.add((spec_node, SLV["attached-to"], URIRef(attached_to)))
     em.graph.add((driver_node, SLV["acceleration-constraint"], spec_node))
     for subspace, axis, direction in axes:
-        stem = f"{subspace}-{axis or split_uri(direction)[1]}-{controller.name}"
+        stem = f"{subspace}-{axis if direction is None else split_uri(direction)[1]}-{controller.name}"
         member = controller.derived_uri(f"constraint-{stem}")
         em.graph.add((member, SLV.subspace, form.subspaces[subspace]))
-        if axis is not None:
+        if direction is None:
             for member_type in form.member_types:
                 em.graph.add((member, RDF.type, member_type))
             em.graph.add((member, SLV.axis, SLV[str(axis)]))
@@ -410,6 +391,7 @@ def emit_axis_constraint_spec(
             em.graph.add((member, GEOM_EXT.direction, direction))
         signal = controller.derived_uri(f"signal-{stem}")
         add_quantity(em, signal, form.payload_types[subspace])
+        em.signal_axes[signal] = (subspace, None if axis is None else str(axis))
         em.graph.add((member, form.payload, signal))
         em.graph.add((spec_node, SLV.constraints, member))
         em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
@@ -511,18 +493,13 @@ def emit_solver_interfaces(
             em.graph.add((URIRef(controller.uri), CSTR_HDL["control-signal"], signal))
             continue
         if command.is_force_command:
-            wrench_node = emit_force_command_wrench(em, controller, spec, quantity, motion)
+            wrench_node = emit_force_command_wrench(em, controller, spec, quantity)
             emit_cartesian_force_spec(em, controller, wrench_node, driver_node)
         elif command.is_moment_command:
-            wrench_node = emit_moment_command_wrench(em, controller, spec, quantity, command, handler, motion)
+            wrench_node = emit_moment_command_wrench(em, controller, spec, quantity, command, handler)
             emit_cartesian_force_spec(em, controller, wrench_node, driver_node)
         # ACHD: feed-forward torque; RNE: added to its torque
-        if (
-            solver.algorithm in {"ACHD", "RNE"}
-            and command.is_posture_torque_command
-            and quantity is not None
-            and quantity.type in JOINT_SCALAR_TYPES
-        ):
+        if solver.algorithm in {"ACHD", "RNE"} and command.is_posture_torque_command:
             joint = geo_prop(quantity.props, "joint")
             if joint is None:
                 raise TextXSemanticError(
@@ -638,13 +615,13 @@ def emit_mobile_platform_solver(
         command = controller.command
         if command.is_moment_command:
             quantity = resolve_constraint_quantity(em, spec, world_quantities)
-            wrench_node = emit_moment_command_wrench(em, controller, spec, quantity, command, handler, motion)
+            wrench_node = emit_moment_command_wrench(em, controller, spec, quantity, command, handler)
         elif command.is_force_command:
             quantity = resolve_constraint_quantity(em, spec, world_quantities)
             context_quantity = spec.view.quantity
             if quantity is None and isinstance(context_quantity, ContextQuantity) and context_quantity.resolved.props is not None:
                 quantity = context_quantity.resolved
-            wrench_node = emit_force_command_wrench(em, controller, spec, quantity, motion)
+            wrench_node = emit_force_command_wrench(em, controller, spec, quantity)
         else:
             # closes on a platform component: its scalar is summed into the platform wrench
             signal = controller.derived_uri(f"signal-{controller.name}")
@@ -707,7 +684,7 @@ def emit_velocity_ik(em: Emission, solver: Any, solver_node: URIRef) -> None:
 def emit_serial_chain_solver(em: Emission, handler: ConstraintHandler, solver: Any, solver_node: URIRef) -> None:
     """A serial-chain dynamics or kinematics solver: its algorithm and torque output limits."""
     em.graph.add((solver_node, RDF.type, SLV.SolverWithInputAndOutput))
-    if getattr(solver, "velocity_ik", None) is not None:
+    if solver.velocity_ik is not None:
         emit_velocity_ik(em, solver, solver_node)
     else:
         em.graph.add((solver_node, SLV.solver, SERIAL_CHAIN_ALGORITHM_RDF[solver.algorithm]))
@@ -759,31 +736,7 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
                 "to saturate",
                 **get_location(controller),
             )
-        driven = {}
-        for signal in signals:
-            member = next(
-                (
-                    member
-                    for payload in (SLV["acceleration-energy"], SLV.velocity)
-                    for member in em.graph.subjects(payload, signal)
-                ),
-                None,
-            )
-            if member is None:
-                continue
-            axis = em.graph.value(member, SLV.axis)
-            path_axis = next(
-                (
-                    predicate
-                    for predicate in em.graph.predicates(None, em.graph.value(member, GEOM_EXT.direction))
-                    if predicate in (GEOM_OP_EXT.tangent, GEOM_OP_EXT["normal-a"], GEOM_OP_EXT["normal-b"])
-                ),
-                None,
-            )
-            driven[signal] = (
-                em.graph.value(member, SLV.subspace),
-                split_uri(axis or path_axis)[1] if axis or path_axis else None,
-            )
+        driven = {signal: em.signal_axes[signal] for signal in signals if signal in em.signal_axes}
         if saturation.joint_bounds:
             bounds = {URIRef(str(bound.joint.uri)): bound for bound in saturation.joint_bounds}
             by_joint = {em.graph.value(signal, KC_STAT["of-joint"]): signal for signal in signals}
@@ -797,26 +750,17 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
                 )
             for joint, signal in by_joint.items():
                 node = URIRef(f"{signal}-output-saturation")
-                em.graph.add((node, RDF.type, ALGO_EXT.Saturation))
-                em.graph.add((node, ALGO_EXT["in"], signal))
-                em.graph.add((node, ALGO_EXT.out, signal))
-                em.graph.add(
-                    (
-                        node,
-                        ALGO_EXT["maximum-absolute-value"],
-                        emit_context_ref_node(em, bounds[joint].maximum, controller, f"max-{bounds[joint].joint.name}"),
-                    )
-                )
-                em.graph.add((controller_node, ALGO_EXT.limits, node))
+                bound = bounds[joint]
+                emit_saturation(em, controller_node, node, bound, signal, controller, f"max-{bound.joint.name}")
             continue
         if saturation.axis_bounds or saturation.subspace_bounds:
-            bounds = {(None, bound.axis): bound.maximum for bound in saturation.axis_bounds} | {
-                (group.subspace, bound.axis): bound.maximum
+            bounds = {(None, bound.axis): bound for bound in saturation.axis_bounds} | {
+                (group.subspace, bound.axis): bound
                 for group in saturation.subspace_bounds
                 for bound in group.bounds
             }
             keys = {
-                signal: (split_uri(subspace)[1].split("-")[0] if saturation.subspace_bounds else None, axis)
+                signal: (subspace if saturation.subspace_bounds else None, axis)
                 for signal, (subspace, axis) in driven.items()
             }
             if len(driven) != len(signals) or None in {axis for _subspace, axis in keys.values()} or set(
@@ -831,17 +775,8 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
                 )
             for signal, key in keys.items():
                 node = URIRef(f"{signal}-output-saturation")
-                em.graph.add((node, RDF.type, ALGO_EXT.Saturation))
-                em.graph.add((node, ALGO_EXT["in"], signal))
-                em.graph.add((node, ALGO_EXT.out, signal))
-                em.graph.add(
-                    (
-                        node,
-                        ALGO_EXT["maximum-absolute-value"],
-                        emit_context_ref_node(em, bounds[key], controller, f"max-{'-'.join(filter(None, key))}"),
-                    )
-                )
-                em.graph.add((controller_node, ALGO_EXT.limits, node))
+                maximum_role = f"max-{'-'.join(filter(None, key))}"
+                emit_saturation(em, controller_node, node, bounds[key], signal, controller, maximum_role)
             continue
         # the axes of one subspace a controller drives are one vector: bounded together, by norm
         by_subspace: dict = {}

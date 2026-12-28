@@ -4,7 +4,7 @@
 """The state one emission shares, and the node typing every emitter uses.
 
 Resolution is kept apart from writing: plans and indexes are filled once and read during
-emission, which never queries the graph back for what it already decided.
+emission.
 """
 
 from __future__ import annotations
@@ -36,10 +36,10 @@ from motion_spec_dsl.classes.context import (
     WorldQuantity,
     WorldQuantityType,
 )
-from motion_spec_dsl.classes.motion_spec import ContextSpec, Model, ToleranceDefaults
+from motion_spec_dsl.classes.motion_spec import ContextSpec, ExecutionContext, Model, ToleranceDefaults
 from motion_spec_dsl.classes.units import QUDT_KIND_BY_QUANTITY_TYPE, STRUCTURAL_KIND_BY_QUANTITY_TYPE
 from motion_spec_dsl.rdf.model import GRAPH_BINDINGS, SCALAR_UNIT
-from motion_spec_dsl.vocab import GEOM_COORD, GEOM_ENT, QUDT_QKIND, QUDT_SCHEMA
+from motion_spec_dsl.vocab import GEOM_COORD, GEOM_ENT, QUDT_QKIND, QUDT_SCHEMA, ROS
 
 
 class DerivedScalarDeclaration(NamedTuple):
@@ -61,13 +61,13 @@ class Emission:
     """What one graph's emission resolves once and remembers: plans, indexes, emitted nodes."""
 
     def __init__(self, model: Model, graph: Graph) -> None:
-        self.model = model
         self.included_models = get_included_models(model)
         self.graph = graph
         for prefix, namespace in GRAPH_BINDINGS:
             graph.bind(prefix, namespace)
         specs = [spec for included in self.included_models if isinstance(included, Model) for spec in included.specs]
         self.handlers = [spec for spec in specs if isinstance(spec, ConstraintHandler)]
+        self.execution_contexts = [spec for spec in specs if isinstance(spec, ExecutionContext)]
         # by IRI: emitters hold the frames they name as IRIs; scene-dsl states their origins
         # an instanced tree's frames are copied from its template, so no parse reaches them
         self.scene_frames: dict[str, Frame] = {
@@ -122,7 +122,7 @@ class Emission:
         self.config_resource: URIRef | None = None
         self.controller_by_spec: dict[ConstraintSpecification, ControllerEntry] = {}
         self.profiled_controller_by_spec: dict[ConstraintSpecification, ControllerEntry] = {}
-        self.reference_plans: dict[Any, Any] = {}
+        self.generated_references: dict[ConstraintSpecification, URIRef] = {}
         self.constraint_quantities: dict[ConstraintSpecification, URIRef] = {}
         self.driven_quantities: set[Any] = set()
         for handler in self.handlers:
@@ -170,21 +170,19 @@ class Emission:
             for item in handler.solvers
         }
         self.expression_plans: dict[URIRef, Any] = {}
-        self.emitted_angle_ops: dict[str, URIRef | None] = {}
+        self.emitted_angle_ops: dict[URIRef, URIRef | None] = {}
         self.emitted_geometric_distance_ops: dict[str, URIRef] = {}
         # the gradient a constraint's scalar is driven along: a force's line of action, a moment's axis
         self.gradient_nodes: dict[ConstraintSpecification, URIRef] = {}
-        self.emitted_norm_ops: set[URIRef] = set()
+        self.signal_axes: dict[URIRef, tuple[str, str | None]] = {}
         # by norm scalar: the direction a pose position's distance grows along
         self.norm_directions: dict[URIRef, URIRef] = {}
         self.pose_parts: dict[tuple[URIRef, str], URIRef] = {}
         self.path_references: dict[Any, URIRef] = {}
-        self.followed_paths: dict[Any, tuple[URIRef, URIRef]] = {}
+        self.followed_paths: dict[Any, tuple[URIRef, URIRef, dict[str, URIRef]]] = {}
         self.operand_outputs: dict[OperandKey, URIRef] = {}
         self.linear_distance_relations: dict[tuple[str, str], URIRef] = {}
         self.angular_distance_relations: dict[tuple[str, str], URIRef] = {}
-        self.motion_time_endpoints: dict[str, tuple[URIRef, URIRef]] = {}
-        self.observation_instants: dict[str, URIRef] = {}
 
 
 def emit_quantity_kind(em: Emission, node: URIRef, qkind: URIRef) -> None:
@@ -233,4 +231,8 @@ def add_quantity(em: Emission, node: URIRef, scalar_type: Any, qkind: URIRef | N
     em.graph.add((node, QUDT_SCHEMA.unit, SCALAR_UNIT.get(scalar_type, QUDT_UNIT.UNITLESS)))
 
 
-
+def emit_ros_interface(em: Emission, node: URIRef, rdf_type: URIRef, interface: Any) -> None:
+    """NODE as a ROS action or topic on INTERFACE's channel, carrying its message type."""
+    em.graph.add((node, RDF.type, rdf_type))
+    em.graph.add((node, ROS["channel-name"], Literal(interface.channel_name)))
+    em.graph.add((node, ROS["type-name"], Literal(interface.type_name)))

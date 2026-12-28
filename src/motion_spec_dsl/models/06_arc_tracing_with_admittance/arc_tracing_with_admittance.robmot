@@ -67,11 +67,6 @@ context (ns=app) shared {
             wrt:        <kinova.base_link.base_link_origin>,
             as-seen-by: <kinova.base_link.base_link_origin>
         },
-        pose pose-forearm-shoulder {
-            of:         <kinova.forearm_link.forearm_link_origin>,
-            wrt:        <kinova.shoulder_link.shoulder_link_origin>,
-            as-seen-by: <kinova.shoulder_link.shoulder_link_origin>
-        },
         joint-position elbow-angle {
             joint: <kinova.joint_3>,
             normalization: (-pi, pi) rad
@@ -89,18 +84,11 @@ context (ns=app) shared {
     },
     spec {
         length satisfied-band = 0.01 m,
-        // Forearm z runs along the elbow hinge, so y stands up when the arm is upright.
-        direction forearm-up { as-seen-by: <kinova.forearm_link.forearm_link_origin> } = (0, 1, 0),
-        // Shoulder z points down (joint_1 anchor is rolled 180 deg), so up is -z there.
-        direction shoulder-up { as-seen-by: <kinova.shoulder_link.shoulder_link_origin> } = (0, 0, -1),
-        angle align-band = 0.05 rad,
         angle elbow-angle-target = pi rad,
         torque elbow-torque-limit = 10.0 Nm,
         // Gen3 large-actuator peak torque.
         torque arm-torque-limit = 39.0 Nm,
         angle gripper-open = 0.0 rad,
-        angle align-cone = 0.35 rad,
-        angle align-cone-hold = 0.05 rad,
         angle satisfied-band-rot = 0.01 rad,
         linear-velocity satisfied-band-vel = 0.01 m/s,
         linear-velocity zero-linvel = 0.0 m/s,
@@ -134,7 +122,6 @@ guarded-motion (ns=app) wait {
     while {
         hold-position:    keeping <shared.world.pose-ee-base>.position equal to <spec.home-pose>.position within <shared.spec.satisfied-band>,
         hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <spec.home-pose>.orientation within <shared.spec.satisfied-band-rot>,
-        align-forearm:    keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone-hold> within <shared.spec.align-band>,
         hold-elbow-angle: keeping <shared.world.elbow-angle> equal to <shared.spec.elbow-angle-target>,
         open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
     }
@@ -156,7 +143,6 @@ guarded-motion (ns=app) home {
     while {
         hold-position:    keeping <shared.world.pose-ee-base>.position equal to <spec.home-pose>.position within <shared.spec.satisfied-band>,
         hold-orientation: keeping <shared.world.pose-ee-base>.orientation equal to <spec.home-pose>.orientation within <shared.spec.satisfied-band-rot>,
-        align-forearm:    keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone-hold> within <shared.spec.align-band>,
         hold-elbow-angle: keeping <shared.world.elbow-angle> equal to <shared.spec.elbow-angle-target>,
         open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
     }
@@ -184,7 +170,6 @@ guarded-motion (ns=app) touchdown {
         hold-y:           keeping <shared.world.pose-ee-base>.position.y equal to <spec.start-pose>.position.y within <shared.spec.satisfied-band>,
         lower-z:          keeping <shared.world.twist-ee-base>.linvel.z equal to <shared.spec.descend-vel> within <shared.spec.satisfied-band-vel>,
         hold-ori:         keeping <shared.world.pose-ee-base>.orientation equal to <spec.start-pose>.orientation within <shared.spec.satisfied-band-rot>,
-        align-forearm:    keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone-hold> within <shared.spec.align-band>,
         hold-elbow-angle: keeping <shared.world.elbow-angle> equal to <shared.spec.elbow-angle-target>,
         open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
     }
@@ -218,7 +203,6 @@ guarded-motion (ns=app) forward {
         hold-y:           keeping <shared.world.pose-ee-base>.position.y equal to <spec.start-pose>.position.y within <shared.spec.satisfied-band>,
         hold-z:           keeping <shared.world.pose-ee-base>.position.z equal to <spec.start-pose>.position.z within <shared.spec.satisfied-band>,
         hold-ori:         keeping <shared.world.pose-ee-base>.orientation equal to <spec.start-pose>.orientation within <shared.spec.satisfied-band-rot>,
-        align-forearm:    keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone-hold> within <shared.spec.align-band>,
         hold-elbow-angle: keeping <shared.world.elbow-angle> equal to <shared.spec.elbow-angle-target>,
         open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
     }
@@ -279,7 +263,6 @@ guarded-motion (ns=app) arc-motion {
         follow-tangent:     moving <shared.world.pose-ee-base> along <spec.arc-path> with <spec.arc-profile>,
         follow-position:    keeping <shared.world.pose-ee-base>.position on <spec.arc-path>,
         follow-orientation: keeping <shared.world.pose-ee-base>.orientation on <spec.arc-path>,
-        align-forearm:      keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone> within <shared.spec.align-band>,
         advance:            progress of <shared.world.pose-ee-base> along <spec.arc-path> more than <spec.min-arc-speed>,
         force-x:            <shared.world.ext-force>.force.x outside (-<shared.spec.force-threshold>) and <shared.spec.force-threshold>,
         force-y:            <shared.world.ext-force>.force.y outside (-<shared.spec.force-threshold>) and <shared.spec.force-threshold>,
@@ -336,7 +319,6 @@ guarded-motion (ns=app) compliance {
         comply-y:         keeping <shared.world.twist-ee-base>.linvel.y equal to <spec.velocity-y> within <shared.spec.satisfied-band-vel>,
         comply-z:         keeping <shared.world.twist-ee-base>.linvel.z equal to <spec.velocity-z> within <shared.spec.satisfied-band-vel>,
         comply-ori:       keeping <shared.world.pose-ee-base>.orientation equal to <spec.hold-orientation>.orientation within <shared.spec.satisfied-band-rot>,
-        align-forearm:    keeping angle between <shared.spec.forearm-up> and <shared.spec.shoulder-up> between 0 rad and <shared.spec.align-cone> within <shared.spec.align-band>,
         hold-elbow-angle: keeping <shared.world.elbow-angle> equal to <shared.spec.elbow-angle-target>,
         open-gripper:     keeping <shared.world.gripper-pos> equal to <shared.spec.gripper-open> within <shared.spec.satisfied-band-rot>
     }

@@ -11,12 +11,12 @@ from coord_dsl.rdf.fsm import get_fsm_graph
 from rdf_utils.constraints import check_shacl_constraints
 from rdf_utils.resolver import install_resolver
 from scene_dsl.rdf.scenex import create_scenex_model_graph
+from support import MODELS
 
 from motion_spec_dsl.gens import generate
 from motion_spec_dsl.langs import motion_spec_metamodel
 from motion_spec_dsl.vocab import APP
 
-MODELS = Path(__file__).parents[1] / "src" / "motion_spec_dsl" / "models"
 NEEDS_ROS = {"07_mobile_base_driving", "08_mobile_base_table_alignment"}
 
 

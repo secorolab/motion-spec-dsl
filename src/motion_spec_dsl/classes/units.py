@@ -62,8 +62,6 @@ DSL_UNITS: dict[str, DslUnit] = {
     "kg": DslUnit(QUDT_UNIT["KiloGM"], {QUDT_KIND.Mass}, (1, 0, 0, 0, 0)),
 }
 
-ANGLE_UNITS: tuple[Any, ...] = (DSL_UNITS["rad"].iri, DSL_UNITS["deg"].iri)
-
 STRUCTURAL_KIND_BY_QUANTITY_TYPE: dict[QuantityType, Any] = {
     QuantityType.Pose: GEOM_REL.Pose,
     QuantityType.VelocityTwist: GEOM_REL.VelocityTwist,

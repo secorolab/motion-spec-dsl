@@ -557,10 +557,8 @@ def path_pose_endpoints(quantity) -> tuple:
         refs = (value.circle.start,)
     elif value.helix is not None:
         refs = (value.helix.start,)
-    elif value.figure8 is not None:
-        refs = (value.figure8.anchor,)
     else:
-        return ()
+        refs = (value.figure8.anchor,)
     return tuple(ref.quantity for ref in refs if ref.quantity is not None)
 
 

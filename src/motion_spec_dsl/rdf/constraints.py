@@ -56,6 +56,7 @@ from motion_spec_dsl.rdf.emission import (
     add_quantity,
     emit_quantity_kind,
     emit_quantity_type_kind,
+    emit_ros_interface,
     emit_scalar_quantity,
 )
 from motion_spec_dsl.rdf.expressions import (
@@ -67,7 +68,7 @@ from motion_spec_dsl.rdf.expressions import (
 )
 from motion_spec_dsl.rdf.geometry import emit_profile_view_node, view_node
 from motion_spec_dsl.rdf.model import CONSTRAINT_TYPE_OVERRIDE, CSTR_TYPE_NAME, SCALAR_UNIT
-from motion_spec_dsl.rdf.plans import ReferencePlan, resolve_constraint_quantity
+from motion_spec_dsl.rdf.plans import resolve_constraint_quantity
 from motion_spec_dsl.rdf.quantities import emit_duration_measure, path_geometry_node
 from motion_spec_dsl.vocab import (
     ALGO_EXT,
@@ -156,22 +157,15 @@ def emit_elapsed_constraint(
     em.graph.add((quantity_node, QUDT_SCHEMA.unit, DSL_UNITS["s"].iri))
     em.graph.add((node, CSTR.quantity, quantity_node))
     em.constraint_quantities.setdefault(spec, quantity_node)
-    if str(motion.uri) not in em.motion_time_endpoints:
-        entry_node = motion.derived_uri("motion-entry")
-        current_node = motion.derived_uri("current-time")
-        em.graph.add((entry_node, RDF.type, TIME.Instant))
-        em.graph.add((current_node, RDF.type, TIME.Instant))
-        em.motion_time_endpoints[str(motion.uri)] = (entry_node, current_node)
-    entry_node, current_node = em.motion_time_endpoints[str(motion.uri)]
+    begin_node = motion.derived_uri("motion-entry")
+    current_node = motion.derived_uri("current-time")
+    em.graph.add((begin_node, RDF.type, TIME.Instant))
+    em.graph.add((current_node, RDF.type, TIME.Instant))
     observed = view.elapsed.observed
-    begin_node = entry_node
     if observed is not None:
-        if str(observed.uri) not in em.observation_instants:
-            instant = observed.derived_uri("observed")
-            em.graph.add((instant, RDF.type, TIME.Instant))
-            em.graph.add((URIRef(observed.uri), SOSA.phenomenonTime, instant))
-            em.observation_instants[str(observed.uri)] = instant
-        begin_node = em.observation_instants[str(observed.uri)]
+        begin_node = observed.derived_uri("observed")
+        em.graph.add((begin_node, RDF.type, TIME.Instant))
+        em.graph.add((URIRef(observed.uri), SOSA.phenomenonTime, begin_node))
     interval_node = motion.derived_uri(f"{spec.name}-interval")
     em.graph.add((interval_node, RDF.type, TIME.ProperInterval))
     em.graph.add((interval_node, TIME.hasBeginning, begin_node))
@@ -186,7 +180,6 @@ def emit_elapsed_constraint(
     elif isinstance(expr, EqualityConstraint):
         em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
         stated = duration_node(em, expr.reference, motion, f"{spec.name}-reference")
-        em.reference_plans[spec] = ReferencePlan(stated, None, None, None, stated)
         em.graph.add((node, CSTR["reference-value"], stated))
         band = spec.tolerance or em.tolerance_defaults.get(QuantityType.Duration)
         if band is None:
@@ -212,7 +205,7 @@ def emit_along_path_constraint(
     view = spec.view
     operand = view.moving or view.progress
     path = operand.path.quantity.resolved
-    parameter_node, speed_node = em.followed_paths[path]
+    parameter_node, speed_node, _directions = em.followed_paths[path]
     em.graph.add((node, RDF.type, CSTR.Constraint))
     em.graph.add((node, RDF.type, constraint_type_iri(QuantityType.LinearVelocity)))
     em.graph.add((node, CSTR.quantity, speed_node))
@@ -252,7 +245,6 @@ def emit_along_path_constraint(
     )
     em.graph.add((profile_node, GEOM_OP_EXT.path, path_geometry_node(path)))
     em.graph.add((profile_node, GEOM_OP_EXT["path-parameter"], parameter_node))
-    em.reference_plans[spec] = ReferencePlan(None, None, ref_node, None, ref_node)
     em.graph.add((node, CSTR["reference-value"], ref_node))
     emit_constraint_tolerance(em, node, spec, motion, QuantityType.LinearVelocity)
 
@@ -329,12 +321,8 @@ def world_constraint_node(
     """The node a constraint on a world quantity reads: a pose-part view, the quantity itself, or its scalar."""
     subspace = spec.view_subspace
     is_pose = quantity.type == WorldQuantityType.Pose
-    if is_pose and axis is None and (
-        subspace == "orientation"
-        or subspace == "rotation"
-        or (subspace in {"position", "distance"} and spec.view_form != ViewForm.DistanceBetween)
-    ):
-        return view_node(em, spec.view, motion)
+    if is_pose and axis is None and subspace in {"position", "orientation"}:
+        return view_node(em, spec.view)
     if axis is None and ((subspace == "pose" and is_pose) or quantity.type in JOINT_TYPES):
         return URIRef(quantity.uri)
     controller = em.controller_by_spec.get(spec)
@@ -410,9 +398,6 @@ def emit_quantity_constraint(
         path = view.on.path.quantity.resolved
         em.graph.add((node, RDF.type, CSTR.EqualityConstraint))
         path_reference = emit_context_ref_view_node(em, path, subspace, axis)
-        em.reference_plans[spec] = ReferencePlan(
-            None, path_reference, None, None, path_reference
-        )
         em.graph.add((node, CSTR["reference-value"], path_reference))
         em.graph.add((node, GEOM_OP_EXT.path, path_geometry_node(path)))
         emit_constraint_tolerance(em, node, spec, motion, scalar_kind)
@@ -461,7 +446,7 @@ def emit_equality_relation(
         op_node = controller.derived_uri(f"admit-{spec.name}-{controller.name}")
         em.graph.add((op_node, RDF.type, ALGO_EXT.Admittance))
         em.graph.add((op_node, RDF.type, CSTR_HDL_EXT.SetpointGenerator))
-        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, admittance.force, reference_quantity)))
+        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, admittance.force)))
         deadband_unit = DSL_UNITS[admittance.deadband_unit or "N"].iri
         parameters = [
             (ALGO_EXT.mass, "mass", admittance.mass, URI_QUDT_QK_MASS, QUDT_UNIT["KiloGM"]),
@@ -494,9 +479,10 @@ def emit_equality_relation(
         for term, suffix, number, qkind, unit in parameters:
             em.graph.add((op_node, term, emit_scalar_quantity(em, URIRef(f"{op_node}-{suffix}"), number, qkind, unit)))
         em.graph.add((op_node, ALGO_EXT.out, admittance_node))
-    reference = admittance_node or profile_node or stated
-    em.reference_plans[spec] = ReferencePlan(stated, None, profile_node, admittance_node, reference)
-    em.graph.add((node, CSTR["reference-value"], reference))
+    generated = admittance_node or profile_node
+    if generated is not None:
+        em.generated_references[spec] = generated
+    em.graph.add((node, CSTR["reference-value"], generated or stated))
 
 
 def emit_unilateral_relation(
@@ -591,7 +577,7 @@ def emit_velocity_profile_reference(
         em.graph.add((op_node, term, limit_node))
     em.graph.add((op_node, ALGO_EXT.target, goal_node or limit_nodes[ALGO_EXT["maximum-velocity"]]))
     if profile.measured_velocity is not None:
-        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, profile.measured_velocity, profile_quantity)))
+        em.graph.add((op_node, ALGO_EXT["in"], emit_profile_view_node(em, profile.measured_velocity)))
     em.graph.add((op_node, ALGO_EXT.shape, ALGO_EXT[profile.shape]))
     em.graph.add((op_node, ALGO_EXT.out, out_node))
     return out_node, op_node
@@ -615,9 +601,7 @@ def section_expression_type(logic: str | None, member_count: int) -> URIRef | No
     return None
 
 
-def section_expression(
-    em: Emission, motion: GuardedMotion, section
-) -> tuple[tuple[URIRef, URIRef] | None, list]:
+def section_expression(motion: GuardedMotion, section) -> tuple[tuple[URIRef, URIRef] | None, list]:
     """A when or until section's expression node with its type, and its enabled ungrouped members.
 
     The expression is None when the members link flat. The motion and any whole-section monitor
@@ -638,7 +622,7 @@ def section_expression(
 
 def emit_section_constraints(em: Emission, motion: GuardedMotion, motion_node: URIRef, section, predicate: URIRef) -> None:
     """A section's enabled constraints, under its expression node when it has one."""
-    expression, members = section_expression(em, motion, section)
+    expression, members = section_expression(motion, section)
     if expression is None:
         for member in members:
             em.graph.add((motion_node, predicate, URIRef(member.uri)))
@@ -655,9 +639,7 @@ def emit_detect_acts(em: Emission, motion: GuardedMotion) -> None:
     status_nodes = {}
     for act in motion.detects:
         act_node = URIRef(act.uri)
-        em.graph.add((act_node, RDF.type, ROS.Action))
-        em.graph.add((act_node, ROS["channel-name"], Literal(act.action.channel_name)))
-        em.graph.add((act_node, ROS["type-name"], Literal(act.action.type_name)))
+        emit_ros_interface(em, act_node, ROS.Action, act.action)
         if act.action.pose_path:
             em.graph.add((act_node, ROS["field-path"], Literal(act.action.pose_path)))
         for target in act.targets:
@@ -674,7 +656,6 @@ def emit_detect_acts(em: Emission, motion: GuardedMotion) -> None:
         em.constraint_quantities.setdefault(item, status_nodes[item.act])
         reference = URIRef(f"{item.uri}-reference")
         em.graph.add((reference, RDF.value, Literal(item.status_constant)))
-        em.reference_plans[item] = ReferencePlan(reference, None, None, None, reference)
         em.graph.add((node, CSTR["reference-value"], reference))
 
 

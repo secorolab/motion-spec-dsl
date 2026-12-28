@@ -108,6 +108,13 @@ class ConstraintSpecification(NamedNamespaceObject):
         return get_parent_of_type("ConstraintHandler", self).motion
 
     @cached_property
+    def drives_to_zero(self) -> bool:
+        """Whether this constraint's reference, or both its bounds, are a literal zero."""
+        if not isinstance(self.expr, (EqualityConstraint, BilateralConstraint)):
+            return False
+        return all(ref.bare is not None and ref.bare.value == 0.0 for ref in expr_refs(self.expr))
+
+    @cached_property
     def world_quantity(self) -> WorldQuantity | None:
         """The world quantity this constraint's view reads, aliases resolved, or None."""
         quantity = self.view.quantity

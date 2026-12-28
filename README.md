@@ -8,7 +8,7 @@ The language reference and tutorials are part of the
 
 ## Install
 
-Python >= 3.10. rdf-utils, scene-dsl and coord-dsl are not on PyPI; `pyproject.toml` pulls
+Python >= 3.11. rdf-utils, scene-dsl and coord-dsl are not on PyPI; `pyproject.toml` pulls
 them from git.
 
 ```bash
@@ -25,8 +25,7 @@ textx check src/motion_spec_dsl/models/01_pick_and_place/pick_and_place.robmot
 
 ## Generate
 
-Emit a model as one RDF document whose named graphs are the application manifest, the model and
-the DSL's provenance.
+Emit a model as one RDF document whose named graphs are the model and the DSL's provenance.
 
 ```bash
 textx generate src/motion_spec_dsl/models/01_pick_and_place/pick_and_place.robmot \

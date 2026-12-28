@@ -16,7 +16,6 @@ from rdf_utils.namespace import (
     NS_MM_GEOM,
     NS_MM_GEOM_COORD,
     NS_MM_GEOM_REL,
-    NS_MM_KC,
     NS_MM_KC_STAT,
     NS_MM_QUDT,
     NS_MM_QUDT_QTY,
@@ -72,7 +71,6 @@ class EXEC(DefinedNamespace):
     tick: URIRef
 
     _extras = [
-        "maps",
         "runs-scene",
         "timestep",
     ]
@@ -101,18 +99,9 @@ class GEOM_ENT(DefinedNamespace):
     KinematicTree: URIRef
     SimplicialComplex: URIRef
     RigidBody: URIRef
-    start: URIRef
-    end: URIRef
-    origin: URIRef
     simplices: URIRef
 
     _NS = NS_MM_GEOM
-
-
-class KC(DefinedNamespace):
-    Joint: URIRef
-
-    _NS = NS_MM_KC
 
 
 class KC_STAT(DefinedNamespace):
@@ -142,9 +131,6 @@ class KC_OP_EXT(DefinedNamespace):
 
 
 class AGN(DefinedNamespace):
-    Agent: URIRef
-    ModelledAgent: URIRef
-
     _extras = ["of-agent"]
 
     _NS = Namespace(f"{URI_SECORO_MM}/agent#")
@@ -160,19 +146,14 @@ class QUDT_SCHEMA(DefinedNamespace):
 
 
 class QUDT_QKIND(DefinedNamespace):
-    Length: URIRef
-    Distance: URIRef
     PlaneAngle: URIRef
-    PositionVector: URIRef
     AngularVelocity: URIRef
     LinearVelocity: URIRef
     AngularAcceleration: URIRef
     LinearAcceleration: URIRef
     AccelerationOfGravity: URIRef
-    AccelerationEnergy: URIRef
     Torque: URIRef
     Force: URIRef
-    Mass: URIRef
     Angle: URIRef
     Dimensionless: URIRef
     Frequency: URIRef
@@ -185,7 +166,6 @@ class GEOM_REL(DefinedNamespace):
     PointToPointDistance: URIRef
     Orientation: URIRef
     Pose: URIRef
-    Position: URIRef
     VelocityTwist: URIRef
     AccelerationTwist: URIRef
 
@@ -207,7 +187,6 @@ class GEOM_COORD(DefinedNamespace):
     VelocityTwistCoordinate: URIRef
     AccelerationTwistCoordinate: URIRef
     DirectionCosineXYZ: URIRef
-    EulerAngles: URIRef
     Quaternion: URIRef
     QuaternionShape: URIRef
     VectorXYZ: URIRef
@@ -218,9 +197,6 @@ class GEOM_COORD(DefinedNamespace):
     y: URIRef
     z: URIRef
     w: URIRef
-    alpha: URIRef
-    beta: URIRef
-    gamma: URIRef
 
     _extras = [
         "as-seen-by",
@@ -228,8 +204,6 @@ class GEOM_COORD(DefinedNamespace):
         "linear-velocity",
         "angular-acceleration",
         "linear-acceleration",
-        "linear",
-        "angular",
         "has-position-coordinate",
         "has-orientation-coordinate",
     ]
@@ -245,7 +219,6 @@ class GEOM_OP(DefinedNamespace):
     PoseToLinearDistance: URIRef
     PoseToDirection: URIRef
     PlanarAngleFromDirections: URIRef
-    InvertAngle: URIRef
     InvertPose: URIRef
 
     in1: URIRef
@@ -268,8 +241,6 @@ class GEOM_OP(DefinedNamespace):
 
 
 class GEOM_REL_EXT(DefinedNamespace):
-    PoseDifference: URIRef
-
     PointPlaneDistance: URIRef
     PointLineDistance: URIRef
     LineLineDistance: URIRef
@@ -312,12 +283,10 @@ class GEOM_OP_EXT(DefinedNamespace):
     gradient: URIRef
     path: URIRef
     tangent: URIRef
-    linear: URIRef
     norm: URIRef
 
     _extras = [
         "gradient-moment",
-        "angular-distance",
         "path-parameter",
         "normal-a",
         "normal-b",
@@ -329,8 +298,6 @@ class GEOM_OP_EXT(DefinedNamespace):
 
 class RBDYN_ENT(DefinedNamespace):
     Wrench: URIRef
-    Mass: URIRef
-    mass: URIRef
 
     _extras = ["reference-point", "acts-on"]
 
@@ -379,10 +346,6 @@ class RBDYN_OP_EXT(DefinedNamespace):
 
 class MAP(DefinedNamespace):
     View: URIRef
-    PoseCoordinateView: URIRef
-    VelocityTwistCoordinateView: URIRef
-    AccelerationTwistCoordinateView: URIRef
-    WrenchCoordinateView: URIRef
 
     superobject: URIRef
     subobject: URIRef
@@ -406,7 +369,6 @@ class MAP_EXT(DefinedNamespace):
     VelocityTwistCoordinateView: URIRef
     AccelerationTwistCoordinateView: URIRef
     WrenchCoordinateView: URIRef
-    PoseDifferenceView: URIRef
     position: URIRef
     orientation: URIRef
     linear: URIRef
@@ -432,9 +394,6 @@ class ALGO_EXT(DefinedNamespace):
     stiffness: URIRef
     shape: URIRef
     trapezoidal: URIRef
-    parameter: URIRef
-    path: URIRef
-    progress: URIRef
     minuend: URIRef
     subtrahend: URIRef
     dividend: URIRef
@@ -569,7 +528,6 @@ class CSTR_HDL(DefinedNamespace):
         "decay-rate",
         "stiffness",
         "damping",
-        "maximum-velocity",
         "measured-velocity",
     ]
 
@@ -584,10 +542,6 @@ class CSTR_HDL_EXT(DefinedNamespace):
     _extras = [
         "runs-in-state",
         "reference-signal",
-        "mass",
-        "damping",
-        "stiffness",
-        "force",
         "fallback-motion",
         "debounce-duration",
         "runs-solver",
@@ -621,8 +575,6 @@ class SLV(DefinedNamespace):
     velocity: URIRef
     output: URIRef
     solver: URIRef
-    root: URIRef
-    gravity: URIRef
 
     _extras = [
         "motion-drivers",

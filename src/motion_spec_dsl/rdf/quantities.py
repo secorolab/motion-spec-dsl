@@ -59,6 +59,7 @@ from motion_spec_dsl.classes.context import (
     WorldQuantityType,
     geo_prop,
     geo_prop_value,
+    literal_xyz,
     op_tree,
     path_pose_endpoints,
     pose_frame_names,
@@ -159,17 +160,8 @@ CONTEXT_TWIST_SPECS: dict[ContextDeclarationType, WorldSpec] = {
 
 def path_geometry_node(path: ContextQuantity) -> URIRef:
     """The node carrying a path's shape and that shape's inputs."""
-    value = path.value
-    if value.lerp is not None:
-        shape = "lerp"
-    elif value.circle is not None:
-        shape = "circle"
-    elif value.arc is not None:
-        shape = "arc"
-    elif value.helix is not None:
-        shape = "helix"
-    else:
-        shape = "figure8"
+    shapes = ("lerp", "circle", "arc", "helix", "figure8")
+    shape = next(shape for shape in shapes if getattr(path.value, shape) is not None)
     return path.derived_uri(f"{shape}-{path.name}")
 
 
@@ -217,9 +209,7 @@ def emit_stated_pose(em: Emission, node: URIRef, quantity: Any) -> None:
     em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
     em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.M))
     em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
-    emit_combined_pose_coordinate(
-        em, node, emit_pose_frames(em, node, stated_pose_frames(quantity), quantity)
-    )
+    emit_combined_pose_coordinate(em, node, emit_pose_frames(em, node, stated_pose_frames(quantity)))
 
 
 def emit_wrench(
@@ -499,9 +489,7 @@ def emit_pose_parts(
     return position_node, orientation_node
 
 
-def emit_path_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_path_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A path's reference, typed by what it yields, and its shape node with that shape's inputs."""
     value = quantity.value
     if value.lerp is not None:
@@ -563,7 +551,7 @@ def emit_path_quantity(
     elif value_kind == URI_GEOM_TYPE_POSE:
         em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.RAD))
         em.graph.add((reference, QUDT_SCHEMA.unit, QUDT_UNIT.M))
-        frames, owner = pose_frame_names(quantity), quantity
+        frames = pose_frame_names(quantity)
         if frames is None:
             stated = {
                 endpoint: endpoint_frames
@@ -585,8 +573,8 @@ def emit_path_quantity(
                     + " -- a path is the motion of one frame relative to another",
                     **get_location(quantity),
                 )
-            owner, frames = next(iter(stated.items()))
-        emit_combined_pose_coordinate(em, reference, emit_pose_frames(em, reference, frames, owner))
+            frames = next(iter(stated.values()))
+        emit_combined_pose_coordinate(em, reference, emit_pose_frames(em, reference, frames))
     path_node = path_geometry_node(quantity)
     em.graph.add((path_node, RDF.type, GEOM_PATH.Path))
     em.graph.add((path_node, RDF.type, path_type))
@@ -596,9 +584,7 @@ def emit_path_quantity(
         em.graph.add((path_node, GEOM_PATH.form, GEOM_PATH[value.figure8.form]))
 
 
-def emit_direction_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_direction_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A unit direction: literal or symbolic, or computed from the world pose between two frames."""
     value = quantity.value
     as_seen_by = URIRef(seen_by_frame(quantity))
@@ -607,8 +593,13 @@ def emit_direction_quantity(
     if not isinstance(value, DirectionBetween):
         vector = None
         if isinstance(value, VectorXYZ):
-            x, y, z = (float(element.value) for element in value.coords.values)
-            vector = (x, y, z)
+            vector = literal_xyz(value.coords)
+            if vector is None:
+                raise TextXSemanticError(
+                    f"direction '{quantity.name}' names a quantity as a component -- a direction's "
+                    "components are literal numbers",
+                    **get_location(quantity),
+                )
         emit_direction_coordinate(em, node, as_seen_by, vector)
         return
     emit_direction_coordinate(em, node, as_seen_by)
@@ -633,9 +624,7 @@ def emit_direction_quantity(
     em.graph.add((op_node, GEOM_OP.direction, node))
 
 
-def emit_line_or_plane_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_line_or_plane_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A line or plane through a frame's origin, along or normal to its direction."""
     is_plane = quantity.type == QuantityType.Plane
     vector_node = URIRef(str(quantity.direction.uri))
@@ -645,9 +634,7 @@ def emit_line_or_plane_quantity(
     em.graph.add((node, GEOM_EXT.normal if is_plane else GEOM_EXT.direction, vector_node))
 
 
-def emit_generator_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_generator_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A velocity profile or admittance as the linear velocity it outputs."""
     if isinstance(quantity.value, (ProfileSpec, AdmittanceSpec)):
         em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
@@ -655,9 +642,7 @@ def emit_generator_quantity(
         em.graph.add((node, QUDT_SCHEMA.unit, QUDT_UNIT["M-PER-SEC"]))
 
 
-def emit_sampled_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_sampled_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A quantity sampled from a distribution, in its kind and authored unit."""
     value = quantity.value
     em.graph.add((node, RDF.type, QUDT_SCHEMA.Quantity))
@@ -672,9 +657,7 @@ def emit_sampled_quantity(
     )
 
 
-def emit_config_pose(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_config_pose(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A pose read from the deployment config file, with its frames and its position and orientation parts."""
     value = quantity.value
     # the config file is read once: the declaration must be shared
@@ -691,13 +674,11 @@ def emit_config_pose(
     em.graph.add((node, PROV.wasDerivedFrom, em.config_resource))
     em.graph.add((node, SDO.identifier, Literal(value.key)))
     frames = pose_frame_names(quantity)
-    pose_relation = emit_pose_frames(em, node, frames, quantity) if frames is not None else None
+    pose_relation = emit_pose_frames(em, node, frames) if frames is not None else None
     emit_pose_parts(em, node, quantity, pose_relation, None)
 
 
-def emit_pose_coordinate_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_pose_coordinate_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A stated pose: its frames, its position and orientation coordinates, and any relative rotation."""
     value = quantity.value
     position, orientation = value.position, value.orientation
@@ -713,7 +694,7 @@ def emit_pose_coordinate_quantity(
             "frames its coordinates are in",
             **get_location(quantity),
         )
-    pose_relation = emit_pose_frames(em, node, frames, quantity)
+    pose_relation = emit_pose_frames(em, node, frames)
     position_node, orientation_node = emit_pose_parts(
         em, node, quantity, pose_relation, orientation
     )
@@ -875,18 +856,14 @@ def emit_scalar_context_metadata(em: Emission, node: URIRef, quantity: Any) -> U
     return SCALAR_UNIT.get(quantity.type, QUDT_UNIT.UNITLESS)
 
 
-def emit_unvalued_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_unvalued_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A context quantity without a value; a path parameter starts at zero."""
     emit_scalar_context_metadata(em, node, quantity)
     if quantity.type == QuantityType.PathParameter:
         em.graph.add((node, QUDT_SCHEMA.value, Literal(0.0, datatype=XSD.double)))
 
 
-def emit_reference_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_reference_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A quantity computed by an expression, with its gradient when driven, or naming another's node."""
     value = quantity.value
     kind_unit = emit_scalar_context_metadata(em, node, quantity)
@@ -910,9 +887,7 @@ def emit_reference_quantity(
     em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
 
 
-def emit_snapshot_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_snapshot_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A view's value taken on an event, through any arithmetic stated after it."""
     value = quantity.value
     kind_unit = emit_scalar_context_metadata(em, node, quantity)
@@ -922,7 +897,7 @@ def emit_snapshot_quantity(
         except DimensionError as exc:
             raise TextXSemanticError(str(exc), **get_location(quantity)) from exc
     # no sosa:Observation: that needs a sensor
-    source_view = view_node(em, value.source, quantity)
+    source_view = view_node(em, value.source)
     tree = op_tree(value)
     snapshot_source = source_view
     if isinstance(tree, QOpNode):
@@ -940,14 +915,12 @@ def emit_snapshot_quantity(
     emit_after_event_schedule(em, URIRef(f"{node}-schedule"), node, value.trigger)
     em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
     if quantity.type == QuantityType.Pose:
-        emit_pose_frames(em, node, stated_pose_frames(quantity), quantity)
+        emit_pose_frames(em, node, stated_pose_frames(quantity))
     elif quantity.type == QuantityType.Position:
         emit_snapshot_geometry_metadata(em, node, quantity)
 
 
-def emit_coordinate_pair_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_coordinate_pair_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A literal twist or wrench: its two parts' units on the quantity, then each part's coordinates."""
     value = quantity.value
     emit_scalar_context_metadata(em, node, quantity)
@@ -1018,18 +991,14 @@ def emit_coordinate_pair_quantity(
         )
 
 
-def emit_derived_scalar_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_derived_scalar_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A scalar a binary view defines; its ops are emitted once every motion's quantities are."""
     kind_unit = emit_scalar_context_metadata(em, node, quantity)
     em.graph.add((node, QUDT_SCHEMA.unit, kind_unit))
     em.derived_scalar_declarations.append(DerivedScalarDeclaration(quantity, node, world_quantities))
 
 
-def emit_measure_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_measure_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A literal scalar: a duration as a time:Duration, any other in its kind and authored unit."""
     value = quantity.value
     if quantity.type == QuantityType.Duration:
@@ -1040,9 +1009,7 @@ def emit_measure_quantity(
     em.graph.add((node, QUDT_SCHEMA.value, Literal(float(value.value), datatype=XSD.double)))
 
 
-def emit_vector_quantity(
-    em: Emission, node: URIRef, quantity: Any, constraints: list, world_quantities: dict
-) -> None:
+def emit_vector_quantity(em: Emission, node: URIRef, quantity: Any, world_quantities: dict) -> None:
     """A 3-vector of literal or referenced components, in its kind and authored unit."""
     value = quantity.value
     if value.unit is None:
@@ -1090,7 +1057,6 @@ CONTEXT_VALUE_EMITTERS = {
 def emit_context_quantities(
     em: Emission,
     context_quantities: dict[str, ContextQuantity],
-    constraints: list,
     world_quantities: dict,
 ) -> None:
     """Every context quantity: its kind, unit, frames, and value or how it is computed.
@@ -1110,7 +1076,7 @@ def emit_context_quantities(
                 continue
             em.emitted_context_quantities.add(node)
         emit_context_member(em, node, quantity)
-        emit(em, node, quantity, constraints, world_quantities)
+        emit(em, node, quantity, world_quantities)
 
 
 MOTION_SHAPED_EMITTERS = {

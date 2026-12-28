@@ -235,7 +235,6 @@ constraint-handler (ns=app) handler-align {
         pid ctrl-align-centred { constraint: <align.centred>, output-saturation: saturation { max: <shared.spec.centred-force-limit> }, Kp: 12000, Ki: 0, Kd: 400, decay: 0 } as force apply at <eddie.base_link> via <handler-align.platform-force-solver>
     }
     solvers {
-        // Gravity in each arm's root frame: the arms mount tilted on the tower.
         left-arm-solver: serial-chain {
             agent:     <agents.left_arm>,
             algorithm: achd,

@@ -11,7 +11,7 @@ from functools import cached_property
 
 from rdf_utils.models.textx import IHasNamespaceDeclare
 from rdflib.namespace import Namespace
-from textx import get_location
+from textx import get_location, get_parent_of_type
 from textx.exceptions import TextXSemanticError
 
 from motion_spec_dsl.classes.common import IDerivesNodes, NamedNamespaceObject
@@ -37,6 +37,7 @@ from motion_spec_dsl.classes.context import (
     WorldQuantity,
     WorldQuantityType,
     authored_enum,
+    literal_xyz,
 )
 from motion_spec_dsl.classes.coordinates import const_value
 from motion_spec_dsl.classes.motion_spec import ContextDeclReference, GuardedMotion
@@ -233,7 +234,14 @@ class EventName:
     def uri(self) -> str:
         if self.ns is not None and self.event is not None:
             return str(Namespace(self.ns.uri)[self.event.name])
-        return f"{self.parent.uri}.{self.standalone}"
+        monitor = get_parent_of_type("MonitorEntry", self)
+        if monitor is None:
+            raise TextXSemanticError(
+                f"event '{self.standalone}' names no namespace, which only a monitor's own event may "
+                "leave out -- write it '<ns.Event>'",
+                **get_location(self),
+            )
+        return f"{monitor.uri}.{self.standalone}"
 
 
 class RosTopicDecl(NamedNamespaceObject):
@@ -488,9 +496,9 @@ class ControllerEntry(NamedNamespaceObject):
                 if isinstance(binary, AngleBetweenView):
                     reference = binary.right.resolved
                     if isinstance(reference.value, VectorXYZ):
-                        values = [float(element.value) for element in reference.value.coords.values]
+                        values = literal_xyz(reference.value.coords)
                         # an axis-aligned reference frees exactly its axis; any other frees none
-                        stated = [index for index, value in enumerate(values) if value != 0.0]
+                        stated = [index for index, value in enumerate(values or ()) if value != 0.0]
                         if len(stated) == 1:
                             controlled_axes = tuple(
                                 ("angular", name)
@@ -524,11 +532,13 @@ class ControllerRef:
 
 
 class ControllerAlias(ControllerEntry):
-    """A local name for a controller declared in another handler."""
+    """A local name for a controller declared in another handler, through any aliases."""
 
     def __init__(self, parent, name, ref) -> None:
         controller = ref.controller
-        NamedNamespaceObject.__init__(self, parent=parent, name=name or controller.name)
+        while isinstance(controller, ControllerAlias):
+            controller = controller.ref.controller
+        NamedNamespaceObject.__init__(self, parent=parent, name=name or ref.controller.name or controller.name)
         self.ref = ref
         self.resolved = controller
         self._uri = controller.uri
@@ -686,7 +696,7 @@ SolverEntry = SerialChainSolver | MobilePlatformSolver | CommandForwardingSolver
 
 
 class SolverRef:
-    """A solver named through any aliases."""
+    """A solver named by its qualified name; it never names an alias."""
 
     def __init__(self, parent, solver) -> None:
         self.parent = parent

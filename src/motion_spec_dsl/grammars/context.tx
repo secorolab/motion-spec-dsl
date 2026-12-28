@@ -211,8 +211,6 @@ Axis:
     "x" | "y" | "z"
 ;
 
-LinearAxis: "x" | "y" | "z" ;
-
 LengthUnit: 'mm' | 'cm' | 'm' ;
 AngleUnit: 'rad' | 'deg' ;
 AngularVelocityUnit: 'rad/s' | 'deg/s' ;

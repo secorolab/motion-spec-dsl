@@ -87,12 +87,9 @@ OP_TYPES = {
 
 @dataclass(frozen=True)
 class ExpressionPlan:
-    """A controlled expression's unit gradient and angular companion, the norm both were divided by,
-    and the frame they are stated in."""
+    """A controlled expression's unit gradient and the frame it is stated in."""
 
     gradient: URIRef
-    moment: URIRef | None
-    norm: URIRef
     frame: Node
 
 
@@ -131,7 +128,7 @@ def emit_op_tree(
 def emit_expr_leaf(em: Emission, leaf: Any, owner: Any, suffix: str) -> URIRef:
     """An expression leaf's node: a world quantity's view, or a context reference typed as inferred."""
     if isinstance(leaf.quantity, WorldQuantity):
-        return view_node(em, leaf, owner)
+        return view_node(em, leaf)
     return emit_context_ref_node(em, leaf, owner, suffix, leaf_type(leaf))
 
 
@@ -218,7 +215,7 @@ def emit_context_ref_node(
     # a world quantity read through a reference value's single leaf, its selector kept
     if not isinstance(ref.quantity, ContextQuantity):
         if ref.subspace is not None or ref.axis is not None:
-            return view_node(em, ref, owner)
+            return view_node(em, ref)
         return URIRef(ref.quantity.uri)
     quantity = ref.quantity.resolved
     axis = str(ref.axis) if ref.axis is not None else None
@@ -266,7 +263,7 @@ def vector_op(em: Emission, op_type: URIRef, inputs: list, out: URIRef) -> URIRe
     return out
 
 
-def leaf_gradient_term(em: Emission, node: Any, part: str, name: URIRef, owner: Any, world_quantities: dict):
+def leaf_gradient_term(em: Emission, node: Any, part: str, name: URIRef, world_quantities: dict):
     """A leaf's gradient (or angular companion), None where the motion does not move it.
 
     A world-quantity leaf's gradient is its axis as NAME; a spec scalar's is its derived view's
@@ -302,7 +299,7 @@ def gradient_term(em: Emission, node: Any, part: str, stem: URIRef, path: str, o
     the motion does not move NODE."""
     name = URIRef(f"{stem}-{part}-{path or 'root'}")
     if not isinstance(node, QOpNode):
-        return leaf_gradient_term(em, node, part, name, owner, world_quantities)
+        return leaf_gradient_term(em, node, part, name, world_quantities)
     operand_paths = [f"{path}-{index}" if path else str(index) for index in range(len(node.operands))]
     gradients = [
         gradient_term(em, operand, part, stem, operand_path, owner, world_quantities)
@@ -397,6 +394,4 @@ def emit_expression_gradient(em: Emission, tree: QOpNode, stem: URIRef, owner: A
             URIRef(f"{stem}-{suffix}"),
         )
         em.graph.add((top_op, GEOM_OP_EXT[suffix], units[suffix]))
-    em.expression_plans[stem] = ExpressionPlan(
-        units["gradient"], units.get("gradient-moment"), norm, frame
-    )
+    em.expression_plans[stem] = ExpressionPlan(units["gradient"], frame)
