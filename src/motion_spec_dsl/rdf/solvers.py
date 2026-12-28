@@ -21,6 +21,7 @@ from motion_spec_dsl.classes.constraint_handler import (
     ControllerEntry,
     ControllerType,
     MobilePlatformSolver,
+    SerialChainSolver,
 )
 from motion_spec_dsl.classes.constraints import (
     ConstraintSpecification,
@@ -334,6 +335,8 @@ AXIS_CONSTRAINT_FORMS = {
         {"linear": QuantityType.LinearVelocity, "angular": QuantityType.AngularVelocity},
     ),
 }
+# IPK is not one: it takes its target from the motion's pose constraints
+CONTROLLER_DRIVEN_ALGORITHMS = {*AXIS_CONSTRAINT_FORMS, "ForceDistribution", "CommandForwarding"}
 
 
 def emit_axis_constraint_spec(
@@ -550,15 +553,29 @@ def emit_solver_interfaces(
             for specification in em.graph.objects(driver_node, SLV["acceleration-constraint"])
             for member in em.graph.objects(specification, SLV.constraints)
         ]
-        driven = {(em.graph.value(member, SLV.subspace), em.graph.value(member, SLV.axis)) for member in members}
-        full = {
-            (SLV[f"{subspace}-acceleration"], SLV[axis]) for subspace in ("linear", "angular") for axis in "xyz"
+        driven = {
+            (
+                em.graph.value(member, SLV.subspace),
+                em.graph.value(member, SLV.axis) or em.graph.value(member, GEOM_EXT.direction),
+            )
+            for member in members
         }
-        if members and (len(members) != len(full) or driven != full):
+        frame_axes = [SLV[axis] for axis in "xyz"]
+        rotations = {(SLV["angular-acceleration"], axis) for axis in frame_axes}
+        # a path's tangent and two normals are orthogonal, so they span the translations too
+        translations = [frame_axes, *(directions.values() for _, _, directions in em.followed_paths.values())]
+        if members and (
+            len(members) != 6
+            or not any(
+                driven == rotations | {(SLV["linear-acceleration"], direction) for direction in directions}
+                for directions in translations
+            )
+        ):
             raise TextXSemanticError(
                 f"RNE solver '{solver.name}' in handler '{handler.name}' is driven along "
                 f"{len(members)} directions -- inverse dynamics takes the whole acceleration, so "
-                "its controllers constrain all six frame axes, each once",
+                "its controllers constrain the three rotations and either linear x, y and z or a "
+                "path's tangent and both normals, each once",
                 **get_location(handler),
             )
     if solver.algorithm == "IPK":
@@ -703,10 +720,79 @@ def emit_serial_chain_solver(em: Emission, handler: ConstraintHandler, solver: A
         )
 
 
+def emit_log_only_inputs(
+    em: Emission, handler: ConstraintHandler, solver: SerialChainSolver, driver_node: URIRef
+) -> None:
+    """A log-only solver's drivers: those of the solver commanding its agent in HANDLER.
+
+    The constraint and joint-force specifications are shared. A Cartesian force gets one of its
+    own, as its wrench is re-expressed in the axes each solver reads it in. Each still derives from
+    its controller, which names the commanding solver: that is what tells the two apart.
+
+    Raises:
+        TextXSemanticError: not one other solver runs on the agent, it takes other inputs, or the
+            log-only one limits a torque it never sends.
+    """
+    if solver.limits is not None:
+        raise TextXSemanticError(
+            f"log-only solver '{solver.name}' limits its torque -- a limit bounds what is sent to "
+            "the arm, and it sends nothing",
+            **get_location(solver),
+        )
+    others = [
+        item.resolved
+        for item in handler.solvers
+        if isinstance(item.resolved, SerialChainSolver)
+        and not item.resolved.log_only
+        and item.resolved.agent.uri == solver.agent.uri
+    ]
+    if len(others) != 1:
+        raise TextXSemanticError(
+            f"log-only solver '{solver.name}' in handler '{handler.name}' finds {len(others)} solvers "
+            f"commanding '{solver.agent.name}' -- it takes the inputs of exactly one",
+            **get_location(handler),
+        )
+    commander = others[0]
+    form = AXIS_CONSTRAINT_FORMS.get(solver.algorithm)
+    if form is None or AXIS_CONSTRAINT_FORMS.get(commander.algorithm) is not form:
+        raise TextXSemanticError(
+            f"log-only solver '{solver.name}' ({solver.algorithm}) cannot take the inputs of "
+            f"'{commander.name}' ({commander.algorithm}) -- achd and rne share theirs, and so do "
+            "the ivk methods",
+            **get_location(handler),
+        )
+    graph = em.graph
+    commander_driver = graph.value(em.solver_nodes[(handler, commander)], SLV["motion-drivers"])
+    for predicate in (SLV["acceleration-constraint"], SLV["joint-force"]):
+        for specification in graph.objects(commander_driver, predicate):
+            graph.add((driver_node, predicate, specification))
+    for specification in list(graph.objects(commander_driver, SLV["cartesian-force"])):
+        own = URIRef(f"{specification}-{solver.name}")
+        for predicate, value in list(graph.predicate_objects(specification)):
+            graph.add((own, predicate, value))
+        graph.add((driver_node, SLV["cartesian-force"], own))
+
+
 def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion, world_quantities: dict) -> None:
-    """A handler's solvers by mechanism: serial-chain dynamics or kinematics, mobile platform, or forwarding."""
-    solvers = [item.resolved for item in handler.solvers]
+    """A handler's solvers by mechanism: serial-chain dynamics or kinematics, mobile platform, or forwarding.
+
+    Raises:
+        TextXSemanticError: a solver that commands its agent from controllers' outputs has none.
+    """
+    # a log-only solver takes its commander's drivers, so those are emitted first
+    solvers = sorted((item.resolved for item in handler.solvers), key=lambda solver: solver.log_only)
     for solver in solvers:
+        if (
+            solver.algorithm in CONTROLLER_DRIVEN_ALGORITHMS
+            and not solver.log_only
+            and not any(item.runs_on is solver for item in handler.controllers)
+        ):
+            raise TextXSemanticError(
+                f"solver '{solver.name}' ({solver.algorithm}) in handler '{handler.name}' has no "
+                f"controller, so nothing decides what '{solver.agent.name}' is commanded -- route a "
+                "controller to it, or leave it out of this handler",
+                **get_location(handler),
+            )
         solver_node = em.solver_nodes[(handler, solver)]
         em.graph.add((URIRef(handler.uri), CSTR_HDL_EXT["runs-solver"], solver_node))
         em.graph.add((solver_node, AGN["of-agent"], URIRef(solver.agent.uri)))
@@ -721,6 +807,8 @@ def emit_solvers(em: Emission, handler: ConstraintHandler, motion: GuardedMotion
             em.graph.add((solver_node, RDF.type, SLV_EXT.CommandForwardingSolver))
         else:
             emit_serial_chain_solver(em, handler, solver, solver_node)
+        if solver.log_only:
+            emit_log_only_inputs(em, handler, solver, driver_node)
         em.graph.add((solver_node, SLV["motion-drivers"], driver_node))
         emit_solver_interfaces(em, handler, motion, solver, solver_node, driver_node, world_quantities)
     for item in handler.controllers:

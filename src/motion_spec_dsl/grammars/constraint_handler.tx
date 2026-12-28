@@ -156,6 +156,7 @@ SerialChainSolver:
             | algorithm=ForwardKinematicsAlgorithm
             | algorithm="ivk" (velocity_ik=VelocityIkMethod)?
         )
+        ("," log_only?="log-only")?
     "}"
 ;
 DynamicsAlgorithm: "achd" | "rne" ;

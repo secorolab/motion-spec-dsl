@@ -407,7 +407,8 @@ class ControllerEntry(NamedNamespaceObject):
         """The solver the controller runs on in the handler listing this entry: the one it names,
         else the handler's one serial-chain or forwarding solver.
 
-        A mobile-platform solver is never an implicit target: it consumes a computed signal.
+        A mobile-platform solver is never an implicit target: it consumes a computed signal. Nor
+        is a `log-only` one: it takes the inputs of the solver commanding its agent.
         """
         controller = self.resolved
         if controller.solver is not None:
@@ -415,7 +416,7 @@ class ControllerEntry(NamedNamespaceObject):
         solvers = [
             item.resolved
             for item in self.parent.solvers
-            if isinstance(item.resolved, (SerialChainSolver, CommandForwardingSolver))
+            if isinstance(item.resolved, (SerialChainSolver, CommandForwardingSolver)) and not item.resolved.log_only
         ]
         if len(solvers) == 1:
             return solvers[0]
@@ -657,13 +658,17 @@ class SerialChainSolver(NamedNamespaceObject):
     (`fpk`, `fvk`) only read the chain's pose or twist; inverse kinematics (`ipk`, `ivk`) solve
     for joint positions or velocities. The inverse solvers take no LIMITS. Gravity is the
     world's, stated once (`WorldGravity`), never per solver.
+
+    A LOG_ONLY solver is computed and logged beside the solver commanding its agent, from the same
+    inputs, and commands nothing.
     """
 
-    def __init__(self, parent, name, agent, algorithm, limits, velocity_ik=None) -> None:
+    def __init__(self, parent, name, agent, algorithm, limits, velocity_ik=None, log_only=False) -> None:
         super().__init__(parent=parent, name=name)
         self.agent = agent
         self.algorithm = SERIAL_CHAIN_ALGORITHMS[algorithm]
         self.limits = limits
+        self.log_only = log_only
         # `ivk` alone is the damped least squares the runtime resolves itself; a KDL method names one
         self.velocity_ik = velocity_ik
         self.resolved = self
@@ -671,6 +676,8 @@ class SerialChainSolver(NamedNamespaceObject):
 
 class MobilePlatformSolver(NamedNamespaceObject):
     """A platform solver: velocity or force, composed up from the drives or distributed down."""
+
+    log_only = False
 
     def __init__(self, parent, name, agent, algorithm, configuration, quantity) -> None:
         super().__init__(parent=parent, name=name)
@@ -685,6 +692,7 @@ class CommandForwardingSolver(NamedNamespaceObject):
     """Passes a feed-forward controller's command straight to an agent's device."""
 
     algorithm = "CommandForwarding"
+    log_only = False
 
     def __init__(self, parent, name, agent) -> None:
         super().__init__(parent=parent, name=name)

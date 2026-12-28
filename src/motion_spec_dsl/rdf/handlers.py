@@ -308,6 +308,12 @@ def check_solver_route(state: HandlerState, controller: Any, solver: Any, locati
     IVK takes velocities only; IPK takes one impedance controller per chain, with both
     stiffness and damping.
     """
+    if solver is not None and solver.log_only:
+        raise TextXSemanticError(
+            f"controller '{controller.name}' routes through '{solver.name}', which is log-only -- "
+            "route it through the solver commanding the agent, whose inputs a log-only one takes",
+            **location,
+        )
     command = controller.command
     algorithm = solver.algorithm if isinstance(solver, SerialChainSolver) else None
     if algorithm == "IVK" and (
@@ -540,7 +546,7 @@ def emit_controller(em: Emission, state: HandlerState, item: Any, order: int) ->
     commandable = [
         entry.resolved.name
         for entry in state.handler.solvers
-        if isinstance(entry.resolved, (SerialChainSolver, CommandForwardingSolver))
+        if isinstance(entry.resolved, (SerialChainSolver, CommandForwardingSolver)) and not entry.resolved.log_only
     ]
     if solver is None and commandable:
         raise TextXSemanticError(
